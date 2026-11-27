@@ -2115,7 +2115,7 @@ body {
   font-weight: 600;
   color: var(--fl-on-surface-variant);
 }
-.settings-field :is(input, select) {
+.settings-field :is(input, select, textarea) {
   width: 100%;
   min-width: 0;
   min-height: 42px;
@@ -2124,6 +2124,54 @@ body {
   border-radius: var(--fl-radius-small);
   background: var(--fl-surface-container-lowest);
   color: var(--fl-on-surface);
+}
+.restricted-browsing-settings {
+  display: grid;
+  gap: 12px;
+  padding: 16px 20px;
+}
+.restricted-browsing-settings :is(form, fieldset) {
+  display: grid;
+  gap: 14px;
+}
+.restricted-browsing-settings fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.restricted-browsing-settings legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fl-on-surface-variant);
+}
+.restricted-browsing-settings p {
+  margin: 0;
+  color: var(--fl-on-surface-variant);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.restricted-site-options,
+.restricted-settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+.restricted-site-options label {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  cursor: pointer;
+}
+.restricted-site-options input {
+  accent-color: var(--fl-primary);
+}
+.restricted-browsing-settings textarea {
+  font: inherit;
+  resize: vertical;
 }
 .strict-plan-actions {
   display: grid;
@@ -2191,7 +2239,7 @@ body {
   padding-top: 4px;
 }
 .boundary-dialog :is(input, select):focus-visible,
-.settings-field :is(input, select):focus-visible {
+.settings-field :is(input, select, textarea):focus-visible {
   outline: 2px solid var(--fl-primary);
   outline-offset: 3px;
 }

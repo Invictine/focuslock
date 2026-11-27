@@ -375,6 +375,10 @@ fn run_host() -> Result<(), String> {
         stdin
             .read_exact(&mut bytes)
             .map_err(|e| format!("Read native message: {e}"))?;
+        if let Ok(request) = serde_json::from_slice::<crate::restricted_browsing::Request>(&bytes) {
+            write_payload(&mut stdout, &crate::restricted_browsing::respond(&data_dir, request))?;
+            continue;
+        }
         let message = match parse_message_payload(&bytes) {
             Ok(message) => message,
             Err(_) => {
@@ -429,8 +433,12 @@ fn native_host_data_dir(app_id: &str) -> Result<std::path::PathBuf, String> {
 
 #[cfg(windows)]
 fn write_response(output: &mut impl std::io::Write, ok: bool, frog: Option<DesktopFrogWire>) -> Result<(), String> {
-    let payload = serde_json::json!({"ok": ok, "desktopFrog": frog});
-    let bytes = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
+    write_payload(output, &serde_json::json!({"ok": ok, "desktopFrog": frog}))
+}
+
+#[cfg(windows)]
+fn write_payload(output: &mut impl std::io::Write, payload: &serde_json::Value) -> Result<(), String> {
+    let bytes = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
     output
         .write_all(&(bytes.len() as u32).to_le_bytes())
         .and_then(|_| output.write_all(&bytes))
@@ -563,7 +571,7 @@ fn bounds_match(
 }
 
 #[cfg(windows)]
-fn write_json_atomic(path: &Path, value: &impl Serialize) -> Result<(), String> {
+pub(crate) fn write_json_atomic(path: &Path, value: &impl Serialize) -> Result<(), String> {
     use std::{
         os::windows::ffi::OsStrExt,
         sync::atomic::{AtomicU64, Ordering},
@@ -600,7 +608,7 @@ fn write_json_atomic(path: &Path, value: &impl Serialize) -> Result<(), String> 
 }
 
 #[cfg(not(windows))]
-fn write_json_atomic(path: &Path, value: &impl Serialize) -> Result<(), String> {
+pub(crate) fn write_json_atomic(path: &Path, value: &impl Serialize) -> Result<(), String> {
     let parent = path
         .parent()
         .ok_or_else(|| "Output path has no parent".to_string())?;

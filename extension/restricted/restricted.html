@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; connect-src 'none'; img-src 'self'; media-src 'self' https://*.googlevideo.com https://video.twimg.com">
+  <title>Approved videos · FocusLock</title>
+  <style>
+    :root { color-scheme: dark; font: 15px/1.5 system-ui, sans-serif; background: #111113; color: #eee9e7; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 28px 16px; }
+    main { width: min(100%, 720px); margin: 0 auto; }
+    .eyebrow { color: #dfbdb6; font-size: 12px; font-weight: 750; letter-spacing: .09em; text-transform: uppercase; }
+    h1 { margin: 7px 0 4px; font-size: clamp(24px, 5vw, 32px); line-height: 1.2; }
+    .sub, .status, .hint { color: #bbb4b1; }
+    .sub { margin: 0 0 20px; }
+    .panel, .result { background: #1b1a1d; border: 1px solid #353235; border-radius: 14px; padding: 16px; }
+    form { display: flex; gap: 8px; }
+    input { min-width: 0; flex: 1; min-height: 46px; padding: 10px 12px; border: 1px solid #514a4c; border-radius: 10px; background: #09090b; color: inherit; font: inherit; }
+    button { min-height: 44px; padding: 9px 15px; border: 1px solid #514a4c; border-radius: 10px; background: #29272a; color: inherit; font: inherit; font-weight: 650; cursor: pointer; }
+    button.primary { background: #dfbdb6; border-color: #dfbdb6; color: #30201d; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    button:focus-visible, input:focus-visible { outline: 2px solid #dfbdb6; outline-offset: 2px; }
+    .status { min-height: 24px; margin: 10px 2px 0; font-size: 13px; }
+    .results { display: grid; gap: 10px; margin-top: 14px; }
+    .result { display: flex; align-items: center; gap: 12px; }
+    .result h2 { flex: 1; margin: 0; overflow-wrap: anywhere; font-size: 15px; line-height: 1.4; }
+    video { display: block; width: 100%; max-height: 58vh; margin-top: 14px; border-radius: 12px; background: #000; }
+    .hint { margin-top: 18px; font-size: 12px; }
+    .back { display: inline-block; margin-top: 20px; color: #dfbdb6; text-underline-offset: 3px; }
+    [hidden] { display: none !important; }
+    @media (max-width: 520px) { body { padding: 18px 12px; } .panel { padding: 12px; } form { flex-direction: column; } .result { align-items: flex-start; flex-direction: column; } .result button { width: 100%; } }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; } }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="eyebrow">FocusLock · Restricted browsing</div>
+    <h1>Approved videos only</h1>
+    <p class="sub">Search for a specific video or paste a public video URL. Feeds, comments, and timelines stay closed.</p>
+    <section class="panel" aria-label="Video search">
+      <form id="searchForm">
+        <input id="query" maxlength="300" autocomplete="off" required aria-label="Search or public video URL" placeholder="Search or paste a video URL">
+        <button class="primary" id="searchButton" type="submit">Search</button>
+      </form>
+      <div class="status" id="status" role="status" aria-live="polite">Checking the current FocusLock boundary…</div>
+      <div class="results" id="results"></div>
+      <button id="moreButton" type="button" hidden>Load 4 more</button>
+      <div id="loadSentinel" aria-hidden="true"></div>
+      <video id="player" controls playsinline preload="none" hidden></video>
+    </section>
+    <p class="hint">Each result and playback request is checked against your current FocusLock rules. If that check becomes unavailable, playback stops.</p>
+    <a class="back" id="backLink" href="#">Return to the FocusLock block screen</a>
+  </main>
+  <script src="restricted.js"></script>
+</body>
+</html>

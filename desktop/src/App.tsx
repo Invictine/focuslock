@@ -28,6 +28,7 @@ import { accountClient, flushMutations, useDurableMutation, useMutationReplay } 
 import { claimPermanentTargets, discoverPermanentTargets, permanentTargetsOwnedByAccount } from "./permanentSync";
 import { useFocusAuth } from "./auth";
 import { browserProtectionPolicy, browserProtectionStatusLabel } from "./browserProtection";
+import RestrictedBrowsingSettings from "./RestrictedBrowsingSettings";
 import { signOutProtectionPolicy } from "./signOutProtection";
 import { DESKTOP_FROG_ENABLED } from "./features";
 import FrogCard from "./FrogCard";
@@ -5313,6 +5314,7 @@ function SettingsPage({
         </SettingRow>
         {trackerError && <p className="inline-error">{trackerError}</p>}
       </section>
+      <RestrictedBrowsingSettings locked={strictActive} native={tauriAvailable()} />
       <section className="settings-group strict-settings-group">
         <h2>Strict mode</h2>
         <div className="setting-row strict-commitment-row">

@@ -11,6 +11,10 @@ mod browser_launch;
 mod browser_warning;
 mod browser_window;
 mod frog_hotkey;
+mod restricted_browsing;
+mod restricted_catalog;
+mod restricted_command;
+mod restricted_provider;
 mod tracking;
 mod uninstall_guard;
 mod void_launcher;
@@ -138,6 +142,9 @@ fn main() {
             tracking::set_browser_protection_policy,
             tracking::set_browser_protection_enabled,
             tracking::open_browser_extension_settings,
+            restricted_browsing::get_restricted_browsing,
+            restricted_browsing::set_restricted_browsing,
+            restricted_browsing::check_restricted_browsing,
             browser_warning::get_browser_repair_state,
             tracking::set_blocked_targets,
             tracking::get_permanent_targets,

@@ -11,6 +11,16 @@
   const noSnooze = permanent || sharedNuke || dailyCapBlock || ['schedule', 'frozen', 'frog', 'nuclear'].includes(mode)
     || reason === 'frozen-lock' || reason.startsWith('schedule:');
   document.getElementById('blockedUrl').textContent = url;
+  const restrictedCta = document.getElementById('restrictedCta');
+  if (!permanent && !sharedNuke && ['blacklist', 'daily-limit', 'earned-time'].includes(mode) && url) {
+    chrome.runtime.sendMessage({ type: 'restrictedStatus', url }, (response) => {
+      if (chrome.runtime.lastError || response?.ok !== true || !['youtube', 'x'].includes(response.site)) return;
+      const target = new URL(chrome.runtime.getURL('restricted/restricted.html'));
+      target.searchParams.set('url', url);
+      restrictedCta.href = target.href;
+      restrictedCta.hidden = false;
+    });
+  }
   document.getElementById('listPill').textContent =
     permanent ? 'Permanent block'
       : sharedNuke ? '☢ Shared Nuclear Block' : (mode === 'nuclear' ? '☢ Nuclear Block — ' : mode === 'whitelist' ? 'Allow-only — ' : '') + list;

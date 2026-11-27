@@ -1,9 +1,10 @@
 /* FocusLock service worker — tracking + blocking engine (Cold Turkey core). */
-importScripts('../src/matcher.js', '../src/features.js', '../src/store.js', '../src/policy.js', '../dist/cloud-sync.js', '../src/desktop-bridge.js');
+importScripts('../src/matcher.js', '../src/features.js', '../src/store.js', '../src/policy.js', '../src/restricted.js', '../dist/cloud-sync.js', '../src/desktop-bridge.js');
 self.FocusLockDesktopBridge.start(chrome, policy => applyDesktopFrogPolicy(policy));
 
 const M = self.FocusLockMatcher;
 const Store = self.FocusLockStore;
+const Restricted = self.FocusLockRestricted;
 const storageAccessReady = chrome.storage.local.setAccessLevel
   ? chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' })
   : Promise.resolve();
@@ -22,6 +23,139 @@ let trackingQueue = Promise.resolve();
 let lastCloudRefreshAttemptAt = 0;
 const CLOUD_VERDICT_MAX_AGE_MS = 60 * 1000;
 const ACTIVE_POLICY_MAX_AGE_MS = 60 * 1000;
+
+async function restrictedGate(url) {
+  let state = await ensureState();
+  try {
+    state = await refreshCloudBeforeVerdict();
+    if (state.cloudAccountId) {
+      const syncedAt = Number(state.cloudSitesSyncedAt) || 0;
+      if (!syncedAt || nowMs() - syncedAt > ACTIVE_POLICY_MAX_AGE_MS) {
+        await syncCloud('active');
+        state = await ensureState();
+      }
+      const refreshedAt = Number(state.cloudSitesSyncedAt) || 0;
+      if (!refreshedAt || nowMs() - refreshedAt > ACTIVE_POLICY_MAX_AGE_MS) {
+        return { failure: 'FocusLock account rules are stale. Reconnect and refresh before continuing.' };
+      }
+    }
+  } catch (_) { return { failure: 'Could not refresh current FocusLock rules.' }; }
+  try {
+    const allUrls = await chrome.permissions.contains({ origins: ['http://*/*', 'https://*/*'] });
+    if (allUrls !== true) return { failure: 'FocusLock needs all-websites access to verify this boundary.' };
+  } catch (_) { return { failure: 'Could not verify FocusLock website access.' }; }
+  if (restrictedHasStrongerBoundary(url, state, nowMs())) return null;
+  const site = Restricted.eligibleBlock(url, verdictFor(url, state, nowMs()), state);
+  if (!site) return null;
+  let status;
+  try { status = await chrome.runtime.sendNativeMessage('com.focuslock.browser', { type: 'restricted-status', version: 1 }); }
+  catch (error) { return { failure: nativeError(error, 'Approved browsing is unavailable.') }; }
+  if (!status || status.ok !== true) return { failure: nativeError(status, 'Approved browsing is unavailable.') };
+  const policy = Restricted.normalizePolicy(status.restrictedBrowsing);
+  if (!policy || !policy.sites.includes(site)) return null;
+  // Re-read the current verdict after the host round trip. A stale page or
+  // changed session must fail closed before any search or playback request.
+  try {
+    state = await refreshCloudBeforeVerdict();
+    if (state.cloudAccountId) {
+      const syncedAt = Number(state.cloudSitesSyncedAt) || 0;
+      if (!syncedAt || nowMs() - syncedAt > ACTIVE_POLICY_MAX_AGE_MS) {
+        await syncCloud('active');
+        state = await ensureState();
+      }
+      const refreshedAt = Number(state.cloudSitesSyncedAt) || 0;
+      if (!refreshedAt || nowMs() - refreshedAt > ACTIVE_POLICY_MAX_AGE_MS) {
+        return { failure: 'FocusLock account rules became stale. Reconnect and refresh before continuing.' };
+      }
+    }
+  } catch (_) { return { failure: 'Could not refresh current FocusLock rules.' }; }
+  try {
+    const allUrls = await chrome.permissions.contains({ origins: ['http://*/*', 'https://*/*'] });
+    if (allUrls !== true) return { failure: 'FocusLock needs all-websites access to verify this boundary.' };
+  } catch (_) { return { failure: 'Could not verify FocusLock website access.' }; }
+  if (restrictedHasStrongerBoundary(url, state, nowMs())) return null;
+  if (Restricted.eligibleBlock(url, verdictFor(url, state, nowMs()), state) !== site) return null;
+  return { site, policy, state };
+}
+
+function nativeError(error, fallback) {
+  const message = typeof error?.error === 'string' ? error.error
+    : typeof error?.message === 'string' ? error.message : '';
+  const safe = message.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 240);
+  return safe || fallback;
+}
+
+function restrictedHasStrongerBoundary(url, state, t) {
+  // The legacy shared-site fallback can return before a local Nuclear or
+  // allow-only list is evaluated. Those broader boundaries still win here.
+  if (state.nuclear?.active && state.nuclear.until > t) return true;
+  return (state.lists || []).some(list => list.mode === 'whitelist' && listIsActive(list, state, t).active
+    && !M.matchesAny(url, list.sites || []) && !M.matchesAny(url, list.exceptions || []));
+}
+
+async function restrictedNativeRequest(message, sender) {
+  const originalUrl = typeof message.url === 'string' ? message.url : '';
+  if (!originalUrl || originalUrl.length > 4096) return { ok: false, error: 'Restricted browsing is unavailable.' };
+  const gate = await restrictedGate(originalUrl);
+  if (gate?.failure) return { ok: false, error: gate.failure };
+  if (!gate || (message.site && message.site !== gate.site)) return { ok: false, error: 'This boundary does not allow restricted browsing.' };
+  if (message.type === 'restrictedStatus') return { ok: true, site: gate.site, policy: gate.policy };
+
+  if (message.type === 'restrictedSearch') {
+    if (typeof message.query !== 'string' || !message.query.trim() || message.query.length > 300 ||
+        ![0, 4, 8].includes(message.offset)) return { ok: false, error: 'Invalid search request.' };
+    let result;
+    try {
+      result = await chrome.runtime.sendNativeMessage('com.focuslock.browser', {
+        type: 'restricted-search', version: 1, site: gate.site,
+        query: message.query.trim(), offset: message.offset
+      });
+    } catch (error) { return { ok: false, error: nativeError(error, 'Approved search is temporarily unavailable.') }; }
+    if (!result || result.ok !== true || result.revision !== gate.policy.revision ||
+        !Array.isArray(result.results) || result.results.length > 4 || typeof result.hasMore !== 'boolean' ||
+        !result.results.every(item => Restricted.validResult(item, gate.site))) {
+      return { ok: false, error: nativeError(result, 'Search approval is stale or unavailable. Search again.') };
+    }
+    const after = await restrictedGate(originalUrl);
+    if (after?.failure) return { ok: false, error: after.failure };
+    if (!after || after.site !== gate.site || after.policy.revision !== gate.policy.revision) {
+      return { ok: false, error: 'This boundary changed. Search again.' };
+    }
+    return { ok: true, results: result.results, hasMore: result.hasMore, revision: result.revision };
+  }
+
+  if (message.type === 'restrictedPlay') {
+    if (typeof message.id !== 'string' || message.id.length > 512 ||
+        typeof message.grant !== 'string' || message.grant.length > 4096) return { ok: false, error: 'Invalid video approval.' };
+    const candidateUrl = Restricted.candidateUrl(message.id, gate.site);
+    if (!candidateUrl || restrictedHasStrongerBoundary(candidateUrl, gate.state, nowMs()) ||
+        Restricted.eligibleBlock(candidateUrl, verdictFor(candidateUrl, gate.state, nowMs()), gate.state) !== gate.site) {
+      return { ok: false, error: 'Current FocusLock rules do not allow this video.' };
+    }
+    let result;
+    try {
+      result = await chrome.runtime.sendNativeMessage('com.focuslock.browser', {
+        type: 'restricted-play', version: 1, site: gate.site,
+        id: message.id, grant: message.grant
+      });
+    } catch (error) { return { ok: false, error: nativeError(error, 'Video approval is temporarily unavailable.') }; }
+    const mediaUrl = result?.ok === true && result.revision === gate.policy.revision
+      ? Restricted.mediaUrl(result.mediaUrl, gate.site) : '';
+    if (!mediaUrl) return { ok: false, error: nativeError(result, 'Video approval expired. Search again.') };
+    const after = await restrictedGate(originalUrl);
+    if (after?.failure) return { ok: false, error: after.failure };
+    if (!after || after.site !== gate.site || after.policy.revision !== gate.policy.revision) {
+      return { ok: false, error: 'This boundary changed. Playback was stopped.' };
+    }
+    if (restrictedHasStrongerBoundary(candidateUrl, after.state, nowMs()) ||
+        Restricted.eligibleBlock(candidateUrl, verdictFor(candidateUrl, after.state, nowMs()), after.state) !== gate.site ||
+        verdictFor(mediaUrl, after.state, nowMs()).blocked) {
+      return { ok: false, error: 'Current FocusLock rules block this video or its media source.' };
+    }
+    return { ok: true, mediaUrl, revision: result.revision };
+  }
+  return { ok: false, error: 'Unsupported restricted browsing request.' };
+}
 const CURSOR_KEY = 'focuslock.sessionCursor';
 let featureQueue = Promise.resolve();
 function featureSerial(task) {
@@ -928,6 +1062,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const extensionPrefix = `chrome-extension://${chrome.runtime.id}/`;
   const fromExtensionPage = typeof sender.url === 'string' && sender.url.startsWith(extensionPrefix);
   const fromContentScript = !fromExtensionPage && Boolean(sender.tab && sender.id === chrome.runtime.id);
+  let extensionPagePath = '';
+  try { if (fromExtensionPage) extensionPagePath = new URL(sender.url).pathname; } catch (_) { /* malformed sender URL */ }
   if (!msg || typeof msg.type !== 'string' || sender.id !== chrome.runtime.id ||
       (msg.type === 'verdict' ? (!fromExtensionPage && !fromContentScript) : !fromExtensionPage)) {
     sendResponse({ ok: false, error: 'Untrusted message sender.' });
@@ -937,7 +1073,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     sendResponse({ ok: false, error: 'Invalid verdict request.' });
     return false;
   }
+  if (msg.type === 'restrictedStatus' && !['/blocked/blocked.html', '/restricted/restricted.html'].includes(extensionPagePath)) {
+    sendResponse({ ok: false, error: 'Restricted status is available only on FocusLock boundary pages.' });
+    return false;
+  }
+  if (['restrictedSearch', 'restrictedPlay'].includes(msg.type) && extensionPagePath !== '/restricted/restricted.html') {
+    sendResponse({ ok: false, error: 'Search and playback are available only in the FocusLock restricted page.' });
+    return false;
+  }
   (async () => {
+    if (['restrictedStatus', 'restrictedSearch', 'restrictedPlay'].includes(msg.type)) {
+      sendResponse(await restrictedNativeRequest(msg, sender));
+      return;
+    }
     const state = await ensureState();
     if (msg.type === 'verdict') {
       if (fromContentScript && sender.tab.id === mem.cur.tabId && mem.focused) await flushActiveSlice(nowMs());

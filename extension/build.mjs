@@ -99,7 +99,7 @@ for (const name of ['popup', 'options']) {
 }
 await writeFile(path.join(root, '..', 'build', 'extension-bundle-inputs.json'),
   JSON.stringify([...new Set(bundles.flatMap(result => Object.keys(result.metafile.inputs)))], null, 2));
-for (const entry of ['manifest.json', 'background', 'content', 'blocked', 'shared', 'icons', 'dist']) {
+for (const entry of ['manifest.json', 'background', 'content', 'blocked', 'restricted', 'shared', 'icons', 'dist']) {
   await cp(path.join(root, entry), path.join(unpacked, entry), { recursive: true });
 }
 await mkdir(path.join(unpacked, 'popup'), { recursive: true });
@@ -109,7 +109,7 @@ for (const entry of ['popup.html', 'popup.css']) {
 await mkdir(path.join(unpacked, 'options'), { recursive: true });
 await cp(path.join(root, 'options', 'options.html'), path.join(unpacked, 'options', 'options.html'));
 await mkdir(path.join(unpacked, 'src'), { recursive: true });
-for (const entry of ['matcher.js', 'features.js', 'store.js', 'policy.js', 'desktop-bridge.js']) {
+for (const entry of ['matcher.js', 'features.js', 'store.js', 'policy.js', 'restricted.js', 'desktop-bridge.js']) {
   await cp(path.join(root, 'src', entry), path.join(unpacked, 'src', entry));
 }
 console.log('Built scripts in extension/dist and loadable extension in build/extension-unpacked.');

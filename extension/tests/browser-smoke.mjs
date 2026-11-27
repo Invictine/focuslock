@@ -64,6 +64,25 @@ try {
   checks.push('Real HTTP navigation is blocked and the block page keeps its controls');
   await website.screenshot({ path: path.join(out, 'blocked.png'), fullPage: true });
 
+  const restricted = await context.newPage();
+  restricted.on('pageerror', error => errors.push(error.message));
+  await restricted.goto(`chrome-extension://${id}/restricted/restricted.html?url=${encodeURIComponent('https://www.youtube.com/watch?v=abcdefghijk')}`);
+  await restricted.locator('#status').waitFor();
+  await restricted.getByText('This boundary does not allow restricted browsing.').waitFor();
+  assert.equal(new URL(restricted.url()).pathname, '/restricted/restricted.html');
+  assert.equal(await restricted.locator('.result').count(), 0, 'Direct extension navigation cannot expose video results for an unblocked source site');
+  assert.equal(await restricted.locator('#player').isHidden(), true, 'No player is available before current policy and candidate approval');
+  assert.equal(await restricted.locator('a').evaluateAll(links => links.some(link => new URL(link.href).origin !== location.origin)), false,
+    'The restricted page has no external navigation links');
+  checks.push('Direct restricted-page navigation stays inside FocusLock and fails closed when the source site is not blocked');
+  await restricted.close();
+
+  const permanent = await context.newPage();
+  await permanent.goto(`chrome-extension://${id}/blocked/blocked.html?url=${encodeURIComponent('https://www.youtube.com/')}&mode=permanent&list=Permanent`);
+  assert.equal(await permanent.locator('#restrictedCta').isHidden(), true, 'Permalock never offers restricted browsing');
+  await permanent.close();
+  checks.push('Permalock block pages never expose the restricted-browsing entry point');
+
   assert.equal(await worker.evaluate(async () => (await FocusLockStore.load()).lists[0].id), 'smoke', 'Boundary settings remain persisted');
 
   // Exercise policy transitions through the packaged background worker, with

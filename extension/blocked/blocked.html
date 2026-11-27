@@ -18,6 +18,8 @@
   p.sub { color: var(--fl-on-surface-variant,#bbb4b1); margin: 0 auto 24px; max-width: 42ch; line-height: 1.5; }
   .pill { min-width: 0; max-width: 100%; background: var(--fl-error-container,#482725); color: var(--fl-error,#f2b2ad); border: 1px solid var(--fl-error,#f2b2ad); padding: 6px 12px; border-radius: 999px; font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
   .url { font-size: 13px; line-height: 1.5; color: var(--fl-on-surface-variant,#bbb4b1); overflow-wrap: anywhere; background: var(--fl-surface-container-lowest,#09090b); border: 1px solid var(--fl-outline-variant,#353235); border-radius: var(--fl-radius-medium,12px); padding: 10px 12px; margin: 0 0 20px; }
+  .restricted-cta { display: block; margin: -8px 0 18px; text-align: center; font-size: 14px; font-weight: 650; text-underline-offset: 3px; }
+  .restricted-cta[hidden] { display: none; }
   .frog { text-align: left; background: var(--fl-surface-container-lowest,#09090b); border: 1px solid var(--fl-outline-variant,#353235); border-radius: var(--fl-radius-medium,12px); padding: 16px; margin: 0 0 20px; }
   .frog[hidden] { display: none; }
   .frog-kicker { color: var(--fl-primary,#dfbdb6); font-size: 12px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
@@ -59,6 +61,7 @@
     <h1 id="blockedTitle">Stay focused.</h1>
     <p class="sub">FocusLock blocked this page so future-you says thanks.</p>
     <div class="url" id="blockedUrl"></div>
+    <a class="restricted-cta" id="restrictedCta" href="#" hidden>Open approved videos in FocusLock</a>
     <section class="frog" id="frogCard" aria-live="polite" aria-busy="true">
       <div class="frog-kicker">Eat the Frog</div>
       <div class="frog-title" id="frogTitle">Loading today’s focus task…</div>

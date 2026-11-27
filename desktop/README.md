@@ -17,6 +17,14 @@ The extension repair notice is 360×220 and moves by dragging its header. Native
 
 These changes concern FocusLock's host and its browser bridge. Shared `windows/void/` launcher source is unchanged, so standalone Void has no equivalent integration to backport.
 
+## Restricted browsing on Windows
+
+In **Settings → Permissions & protection → Restricted browsing**, select YouTube or X, enter specific topics, and save. Install a current [Codex CLI](https://developers.openai.com/codex/cli) and [yt-dlp](https://github.com/yt-dlp/yt-dlp), sign in with `codex login`, and restart the browser after changing PATH. Update both the Windows app and the FocusLock browser extension. Give the extension access to all websites so it can verify the active boundaries.
+
+An eligible block screen offers **Open approved videos in FocusLock**. Scrolling down checks the next batch, up to three batches of four candidates per search. Codex reviews the configured topics against public titles and descriptions. Playing a result requires a current approval for that video. The FocusLock page contains search and its own video player. Missing review or playback data leaves the video closed.
+
+Use keyword search or paste a public YouTube link. X supports public video post links, and optional X keyword search uses the official recent-search API when `FOCUSLOCK_X_BEARER_TOKEN` is present in the browser process environment. X API access and quotas apply. Settings are device-local and locked during an active Strict Mode commitment. Permanent blocks, Nuclear, Frog, allow-only rules, shared schedules, and shared daily caps continue to take precedence. The browser integration belongs to the FocusLock desktop host.
+
 ## Desktop layout review
 
 Eat the Frog is temporarily disabled on the Windows desktop. The desktop hides its Frog card and launcher and ignores saved Frog-only native block targets; existing Frog preferences remain stored so they can be restored later. Other boundary, limit, and permanent-block rules continue to work. This is a FocusLock host setting and does not change the shared Void launcher or standalone Void.
