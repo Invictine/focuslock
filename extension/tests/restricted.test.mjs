@@ -12,9 +12,52 @@ const state = { permanentSites: [], lists: [{ id: 'list_video' }] };
 test('maps only supported social and video site domains', () => {
   assert.equal(restricted.siteForUrl('https://www.youtube.com/watch?v=abc'), 'youtube');
   assert.equal(restricted.siteForUrl('https://m.youtube.com/watch?v=abc'), 'youtube');
+  assert.equal(restricted.siteForUrl('https://youtu.be/dQw4w9WgXcQ'), 'youtube');
+  assert.equal(restricted.siteForUrl('https://accounts.youtube.com/RotateCookies'), '');
   assert.equal(restricted.siteForUrl('https://x.com/user/status/1'), 'x');
   assert.equal(restricted.siteForUrl('https://twitter.com/user/status/1'), 'x');
   assert.equal(restricted.siteForUrl('https://reddit.com/'), '');
+});
+
+test('routes YouTube and X URLs into search, video, auth, or home-or-feed', () => {
+  assert.deepEqual(JSON.parse(JSON.stringify(restricted.routeForUrl('https://www.youtube.com/'))),
+    { site: 'youtube', kind: 'home-or-feed' });
+  assert.deepEqual(JSON.parse(JSON.stringify(restricted.routeForUrl('https://www.youtube.com/feed/subscriptions'))),
+    { site: 'youtube', kind: 'home-or-feed' });
+  assert.deepEqual(JSON.parse(JSON.stringify(restricted.routeForUrl('https://www.youtube.com/results?search_query=calculus'))),
+    { site: 'youtube', kind: 'search', query: 'calculus' });
+  assert.deepEqual(JSON.parse(JSON.stringify(restricted.routeForUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ'))),
+    { site: 'youtube', kind: 'watch', id: 'dQw4w9WgXcQ' });
+  assert.deepEqual(JSON.parse(JSON.stringify(restricted.routeForUrl('https://www.youtube.com/shorts/dQw4w9WgXcQ'))),
+    { site: 'youtube', kind: 'shorts-video', id: 'dQw4w9WgXcQ', watchUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' });
+  assert.deepEqual(JSON.parse(JSON.stringify(restricted.routeForUrl('https://youtu.be/dQw4w9WgXcQ'))),
+    { site: 'youtube', kind: 'shorts-video', id: 'dQw4w9WgXcQ', watchUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' });
+  assert.deepEqual(JSON.parse(JSON.stringify(restricted.routeForUrl('https://x.com/home'))),
+    { site: 'x', kind: 'home-or-feed' });
+  assert.deepEqual(JSON.parse(JSON.stringify(restricted.routeForUrl('https://x.com/i/flow/login'))),
+    { site: 'x', kind: 'auth' });
+  assert.deepEqual(JSON.parse(JSON.stringify(restricted.routeForUrl('https://x.com/search?q=calculus%20filter%3Avideos'))),
+    { site: 'x', kind: 'search', query: 'calculus filter:videos' });
+  assert.deepEqual(JSON.parse(JSON.stringify(restricted.routeForUrl('https://x.com/user/status/1859220569262694787'))),
+    { site: 'x', kind: 'status', id: '1859220569262694787' });
+});
+
+test('sanitizes bounded review candidates for AI topic checks', () => {
+  const cleaned = restricted.sanitizeCandidates([
+    { id: 'bad', title: 'Bad ID', description: '' },
+    { id: 'dQw4w9WgXcQ', title: '  Calc\nLesson 1  ', description: 'Limits\tintro' },
+    { id: 'dQw4w9WgXcQ', title: 'Duplicate', description: '' },
+    { id: 'abcdefghijk', title: '   ', description: '' },
+    { id: '12345678901', title: 'Two', description: '' },
+    { id: '12345678902', title: 'Three', description: '' },
+    { id: '12345678903', title: 'Four', description: '' },
+    { id: '12345678904', title: 'Five', description: '' },
+  ], 'youtube');
+  assert.equal(cleaned.length, 4);
+  assert.equal(cleaned[0].id, 'dQw4w9WgXcQ');
+  assert.equal(cleaned[0].title, 'Calc Lesson 1');
+  assert.equal(cleaned[0].description, 'Limits intro');
+  assert.equal(cleaned[3].id, '12345678903');
 });
 
 test('only local blacklist/daily-limit and ordinary shared-site blocks can qualify', () => {

@@ -10,9 +10,106 @@
 
   function siteForUrl(url) {
     const host = hostFor(url);
-    if (['youtube.com', 'm.youtube.com'].includes(host) || host.endsWith('.youtube.com')) return 'youtube';
+    if (host === 'accounts.youtube.com' || host === 'consent.youtube.com') return '';
+    if (['youtube.com', 'm.youtube.com', 'youtu.be'].includes(host) || host.endsWith('.youtube.com')) return 'youtube';
     if (['x.com', 'twitter.com'].includes(host) || host.endsWith('.x.com') || host.endsWith('.twitter.com')) return 'x';
     return '';
+  }
+
+  function youtubeIdFromHref(value, base = 'https://www.youtube.com') {
+    if (typeof value !== 'string' || !value.trim()) return '';
+    try {
+      const url = new URL(value.trim(), base);
+      const host = url.hostname.toLowerCase().replace(/^www\./, '');
+      let id = '';
+      if (host === 'youtu.be') {
+        id = url.pathname.replace(/^\/+/, '').split('/')[0] || '';
+      } else if (host === 'youtube.com' || host.endsWith('.youtube.com')) {
+        if (url.pathname === '/watch') id = url.searchParams.get('v') || '';
+        else if (url.pathname.startsWith('/shorts/')) id = url.pathname.slice(8).split('/')[0] || '';
+        else if (url.pathname.startsWith('/live/')) id = url.pathname.slice(6).split('/')[0] || '';
+        else if (url.pathname.startsWith('/embed/')) id = url.pathname.slice(7).split('/')[0] || '';
+      }
+      return /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : '';
+    } catch (_) { return ''; }
+  }
+
+  function xIdFromHref(value, base = 'https://x.com') {
+    if (typeof value !== 'string' || !value.trim()) return '';
+    try {
+      const url = new URL(value.trim(), base);
+      const host = url.hostname.toLowerCase().replace(/^www\./, '');
+      if (!['x.com', 'twitter.com'].includes(host) && !host.endsWith('.x.com') && !host.endsWith('.twitter.com')) return '';
+      const parts = url.pathname.split('/').filter(Boolean);
+      const id = (parts.length === 3 && parts[1] === 'status') ? parts[2]
+        : (parts.length === 4 && parts[0] === 'i' && parts[1] === 'web' && parts[2] === 'status') ? parts[3] : '';
+      return /^[0-9]{1,20}$/.test(id) ? id : '';
+    } catch (_) { return ''; }
+  }
+
+  function youtubeRoute(value) {
+    try {
+      const url = new URL(value);
+      const host = url.hostname.toLowerCase().replace(/^www\./, '');
+      const id = youtubeIdFromHref(url.href);
+      if (host === 'youtu.be' && id) {
+        return { kind: 'shorts-video', id, watchUrl: `https://www.youtube.com/watch?v=${id}` };
+      }
+      if (url.pathname === '/watch' && id) return { kind: 'watch', id };
+      if (url.pathname.startsWith('/shorts/') && id) {
+        const origin = host === 'm.youtube.com' ? 'https://m.youtube.com' : 'https://www.youtube.com';
+        return { kind: 'shorts-video', id, watchUrl: `${origin}/watch?v=${id}` };
+      }
+      if (url.pathname === '/results') {
+        return { kind: 'search', query: (url.searchParams.get('search_query') || '').trim() };
+      }
+      return { kind: 'home-or-feed' };
+    } catch (_) { return { kind: 'home-or-feed' }; }
+  }
+
+  function xRoute(value) {
+    try {
+      const url = new URL(value);
+      const path = url.pathname;
+      if (path === '/login' || path.startsWith('/i/flow/login') || path.startsWith('/i/jf/onboarding')
+          || path.startsWith('/account/access') || path.startsWith('/i/oauth2')) {
+        return { kind: 'auth' };
+      }
+      const id = xIdFromHref(url.href);
+      if (id) return { kind: 'status', id };
+      if (path === '/search') {
+        return { kind: 'search', query: (url.searchParams.get('q') || '').trim() };
+      }
+      return { kind: 'home-or-feed' };
+    } catch (_) { return { kind: 'home-or-feed' }; }
+  }
+
+  function routeForUrl(url) {
+    const site = siteForUrl(url);
+    if (site === 'youtube') return { site, ...youtubeRoute(url) };
+    if (site === 'x') return { site, ...xRoute(url) };
+    return { site: '', kind: '' };
+  }
+
+  function cleanCandidateText(value, limit) {
+    return String(value || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, limit);
+  }
+
+  function sanitizeCandidates(candidates, site) {
+    if (!Array.isArray(candidates) || !SITES.has(site)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const item of candidates) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const id = typeof item.id === 'string' ? item.id.trim() : '';
+      if (!candidateUrl(id, site) || seen.has(id)) continue;
+      const title = cleanCandidateText(item.title, 180);
+      if (!title) continue;
+      seen.add(id);
+      out.push({ id, title, description: cleanCandidateText(item.description, 500) });
+      if (out.length >= 4) break;
+    }
+    return out;
   }
 
   function normalizePolicy(value) {
@@ -67,5 +164,8 @@
     } catch (_) { return ''; }
   }
 
-  root.FocusLockRestricted = { siteForUrl, normalizePolicy, eligibleBlock, validResult, candidateUrl, mediaUrl };
+  root.FocusLockRestricted = {
+    siteForUrl, normalizePolicy, eligibleBlock, validResult, candidateUrl, mediaUrl,
+    youtubeIdFromHref, xIdFromHref, youtubeRoute, xRoute, routeForUrl, sanitizeCandidates,
+  };
 })(typeof self !== 'undefined' ? self : globalThis);

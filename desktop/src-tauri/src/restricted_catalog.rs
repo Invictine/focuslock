@@ -11,7 +11,7 @@ const MAX_QUERY_CHARS: usize = 160;
 const MAX_TITLE_CHARS: usize = 180;
 const MAX_DESCRIPTION_CHARS: usize = 500;
 
-fn clean_text(value: &str, limit: usize) -> String {
+pub(crate) fn clean_text(value: &str, limit: usize) -> String {
     value
         .chars()
         .filter(|c| !c.is_control())

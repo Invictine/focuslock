@@ -264,3 +264,20 @@ test('delivers only validated desktop policy snapshots and rejects stale ports',
   assert.equal(policies.length, 2);
   bridge.stop();
 });
+
+test('forwards optional restrictedBrowsing policy snapshots without breaking frog policies', async () => {
+  const frogPolicies = [];
+  const restrictedPolicies = [];
+  const { bridge, chrome, ports } = harness();
+  bridge.start(chrome, policy => frogPolicies.push(policy), policy => restrictedPolicies.push(policy));
+  await tick();
+  ports[0].onMessage.fire({
+    ok: true,
+    restrictedBrowsing: { sites: ['youtube'], revision: 'rev-9' },
+    desktopFrog: { setupComplete: false, enabled: false, emergencyDisabled: false, locked: false, domains: [] },
+  });
+  await tick();
+  assert.equal(frogPolicies.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(restrictedPolicies)), [{ sites: ['youtube'], revision: 'rev-9' }]);
+  bridge.stop();
+});

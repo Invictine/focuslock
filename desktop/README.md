@@ -19,11 +19,11 @@ These changes concern FocusLock's host and its browser bridge. Shared `windows/v
 
 ## Restricted browsing on Windows
 
-In **Settings → Permissions & protection → Restricted browsing**, select YouTube or X, enter specific topics, and save. Install a current [Codex CLI](https://developers.openai.com/codex/cli) and [yt-dlp](https://github.com/yt-dlp/yt-dlp), sign in with `codex login`, and restart the browser after changing PATH. Update both the Windows app and the FocusLock browser extension. Give the extension access to all websites so it can verify the active boundaries.
+When YouTube or X is in FocusLock's blocked websites and a normal boundary or earned-time block is active (for example when earned leisure time runs out), the FocusLock Chrome extension loads YouTube and X in search-and-video-only mode by default. Homepages, feeds, Shorts swipe feeds, trends, comments, replies, and recommendations stay disabled so only search and video playback are available.
 
-An eligible block screen offers **Open approved videos in FocusLock**. Scrolling down checks the next batch, up to three batches of four candidates per search. Codex reviews the configured topics against public titles and descriptions. Playing a result requires a current approval for that video. The FocusLock page contains search and its own video player. Missing review or playback data leaves the video closed.
+To enable optional **AI topic tracking** on top of that, open **Settings → Permissions & protection → Restricted browsing**, select YouTube or X, enter specific allowed topics, and save. Install a current [Codex CLI](https://developers.openai.com/codex/cli), sign in with `codex login`, and update both the Windows app and the FocusLock browser extension.
 
-Use keyword search or paste a public YouTube link. X supports public video post links, and optional X keyword search uses the official recent-search API when `FOCUSLOCK_X_BEARER_TOKEN` is present in the browser process environment. X API access and quotas apply. Settings are device-local and locked during an active Strict Mode commitment. Permanent blocks, Nuclear, Frog, allow-only rules, shared schedules, and shared daily caps continue to take precedence. The browser integration belongs to the FocusLock desktop host.
+When AI topic tracking is enabled for a site, Codex reviews search results in batches of four as you scroll (up to 12 per search) and checks video titles/descriptions before permitting playback on watch/post pages. Settings are device-local and locked during an active Strict Mode commitment. Permanent blocks, Nuclear, Frog, allow-only rules, shared schedules, and shared daily caps continue to take precedence and hard-block the site. The browser integration belongs to the FocusLock desktop host.
 
 ## Desktop layout review
 

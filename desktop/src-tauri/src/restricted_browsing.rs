@@ -54,6 +54,11 @@ pub enum Request {
         id: String,
         grant: String,
     },
+    RestrictedReview {
+        version: u32,
+        site: String,
+        candidates: Vec<provider::Candidate>,
+    },
 }
 
 #[tauri::command]
@@ -91,12 +96,9 @@ pub fn set_restricted_browsing(app: AppHandle, settings: Settings) -> Result<Set
 
 #[tauri::command]
 pub async fn check_restricted_browsing() -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        crate::restricted_command::executable("yt-dlp")?;
-        provider::login_status()
-    })
-    .await
-    .map_err(|_| "Could not check the local video and AI tools.")?
+    tauri::async_runtime::spawn_blocking(provider::login_status)
+        .await
+        .map_err(|_| "Could not check the local AI CLI login.")?
 }
 
 fn validate(mut settings: Settings) -> Result<Settings, String> {
@@ -164,13 +166,49 @@ fn read_policy(data_dir: &Path) -> Result<Option<Policy>, String> {
     Ok(Some(policy))
 }
 
-fn status(data_dir: &Path) -> Value {
+pub(crate) fn status(data_dir: &Path) -> Value {
     read_policy(data_dir)
         .ok()
         .flatten()
         .filter(|policy| !policy.settings.sites.is_empty())
         .map(|policy| json!({ "sites": policy.settings.sites, "revision": policy.revision }))
         .unwrap_or(Value::Null)
+}
+
+fn clean_review_text(value: &str, limit: usize) -> String {
+    value
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(limit)
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn sanitize_review_candidates(site: &str, raw: Vec<provider::Candidate>) -> Vec<provider::Candidate> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for candidate in raw {
+        let id = candidate.id.trim().to_owned();
+        if !catalog::valid_id(site, &id) || !seen.insert(id.clone()) {
+            continue;
+        }
+        let title = clean_review_text(&candidate.title, 180);
+        if title.is_empty() {
+            continue;
+        }
+        let description = clean_review_text(&candidate.description, 500);
+        out.push(provider::Candidate {
+            id,
+            title,
+            description,
+        });
+        if out.len() >= BATCH_SIZE {
+            break;
+        }
+    }
+    out
 }
 
 fn policy_for(data_dir: &Path, site: &str) -> Result<Policy, String> {
@@ -275,6 +313,27 @@ fn respond_inner(data_dir: &Path, request: Request) -> Result<Value, String> {
             still_current(data_dir, &site, &policy)?;
             Ok(json!({ "ok": true, "mediaUrl": media_url, "revision": policy.revision }))
         }
+        Request::RestrictedReview {
+            version: 1,
+            site,
+            candidates,
+        } => {
+            let policy = policy_for(data_dir, &site)?;
+            let candidates = sanitize_review_candidates(&site, candidates);
+            if candidates.is_empty() {
+                return Ok(json!({ "ok": true, "allowedIds": [], "revision": policy.revision }));
+            }
+            let _lock = content_lock(data_dir)?;
+            still_current(data_dir, &site, &policy)?;
+            let allowed = provider::review(
+                "codex",
+                policy.settings.model.as_deref(),
+                &policy.settings.topics,
+                &candidates,
+            )?;
+            still_current(data_dir, &site, &policy)?;
+            Ok(json!({ "ok": true, "allowedIds": allowed, "revision": policy.revision }))
+        }
         _ => Err("Update FocusLock and its browser extension to the same version.".into()),
     }
 }
@@ -360,5 +419,57 @@ mod tests {
             model: None,
         };
         assert!(validate(settings).is_err());
+    }
+
+    #[test]
+    fn review_candidate_sanitization_drops_invalid_duplicates_and_caps_batch() {
+        let raw = vec![
+            provider::Candidate {
+                id: "bad-id".into(),
+                title: "Nope".into(),
+                description: "".into(),
+            },
+            provider::Candidate {
+                id: "dQw4w9WgXcQ".into(),
+                title: "  Calculus\nlecture 1  ".into(),
+                description: "Limits\tand derivatives".into(),
+            },
+            provider::Candidate {
+                id: "dQw4w9WgXcQ".into(),
+                title: "Duplicate".into(),
+                description: "".into(),
+            },
+            provider::Candidate {
+                id: "abcdefghijk".into(),
+                title: "   ".into(),
+                description: "".into(),
+            },
+            provider::Candidate {
+                id: "12345678901".into(),
+                title: "Two".into(),
+                description: "".into(),
+            },
+            provider::Candidate {
+                id: "12345678902".into(),
+                title: "Three".into(),
+                description: "".into(),
+            },
+            provider::Candidate {
+                id: "12345678903".into(),
+                title: "Four".into(),
+                description: "".into(),
+            },
+            provider::Candidate {
+                id: "12345678904".into(),
+                title: "Five".into(),
+                description: "".into(),
+            },
+        ];
+        let cleaned = sanitize_review_candidates("youtube", raw);
+        assert_eq!(cleaned.len(), BATCH_SIZE);
+        assert_eq!(cleaned[0].id, "dQw4w9WgXcQ");
+        assert_eq!(cleaned[0].title, "Calculus lecture 1");
+        assert_eq!(cleaned[0].description, "Limits and derivatives");
+        assert_eq!(cleaned[3].id, "12345678903");
     }
 }

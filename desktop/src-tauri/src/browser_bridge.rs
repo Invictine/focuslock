@@ -382,12 +382,12 @@ fn run_host() -> Result<(), String> {
         let message = match parse_message_payload(&bytes) {
             Ok(message) => message,
             Err(_) => {
-                write_response(&mut stdout, false, None)?;
+                write_response(&mut stdout, false, None, None)?;
                 continue;
             }
         };
         if !valid_message(&message) {
-            write_response(&mut stdout, false, None)?;
+            write_response(&mut stdout, false, None, None)?;
             continue;
         }
         let lease = resolve_lease(&message, &browser);
@@ -396,7 +396,12 @@ fn run_host() -> Result<(), String> {
         } else {
             let _ = fs::remove_file(&lease_path);
         }
-        write_response(&mut stdout, true, Some(read_desktop_frog(&data_dir)?))?;
+        write_response(
+            &mut stdout,
+            true,
+            Some(read_desktop_frog(&data_dir)?),
+            Some(crate::restricted_browsing::status(&data_dir)),
+        )?;
     }
     Ok(())
 }
@@ -432,8 +437,20 @@ fn native_host_data_dir(app_id: &str) -> Result<std::path::PathBuf, String> {
 }
 
 #[cfg(windows)]
-fn write_response(output: &mut impl std::io::Write, ok: bool, frog: Option<DesktopFrogWire>) -> Result<(), String> {
-    write_payload(output, &serde_json::json!({"ok": ok, "desktopFrog": frog}))
+fn write_response(
+    output: &mut impl std::io::Write,
+    ok: bool,
+    frog: Option<DesktopFrogWire>,
+    restricted_browsing: Option<serde_json::Value>,
+) -> Result<(), String> {
+    write_payload(
+        output,
+        &serde_json::json!({
+            "ok": ok,
+            "desktopFrog": frog,
+            "restrictedBrowsing": restricted_browsing,
+        }),
+    )
 }
 
 #[cfg(windows)]

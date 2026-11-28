@@ -1,6 +1,10 @@
 /* FocusLock service worker — tracking + blocking engine (Cold Turkey core). */
 importScripts('../src/matcher.js', '../src/features.js', '../src/store.js', '../src/policy.js', '../src/restricted.js', '../dist/cloud-sync.js', '../src/desktop-bridge.js');
-self.FocusLockDesktopBridge.start(chrome, policy => applyDesktopFrogPolicy(policy));
+self.FocusLockDesktopBridge.start(
+  chrome,
+  policy => applyDesktopFrogPolicy(policy),
+  policy => updateAiTopicPolicy(policy),
+);
 
 const M = self.FocusLockMatcher;
 const Store = self.FocusLockStore;
@@ -23,6 +27,70 @@ let trackingQueue = Promise.resolve();
 let lastCloudRefreshAttemptAt = 0;
 const CLOUD_VERDICT_MAX_AGE_MS = 60 * 1000;
 const ACTIVE_POLICY_MAX_AGE_MS = 60 * 1000;
+const AI_POLICY_TTL_MS = 15 * 1000;
+let aiPolicyCache = { checkedAt: 0, policy: null, error: '' };
+const aiReviewCache = new Map();
+
+function restrictedSiteForVerdict(url, v, state) {
+  if (!v?.blocked || !Restricted || restrictedHasStrongerBoundary(url, state, nowMs())) return '';
+  return Restricted.eligibleBlock(url, v, state) || '';
+}
+
+function notifyRestrictedTabs() {
+  if (!chrome.tabs?.query || !Restricted) return;
+  void chrome.tabs.query({}).then(tabs => {
+    for (const tab of tabs || []) {
+      if (tab?.id >= 0 && tab.url && Restricted.siteForUrl(tab.url)) {
+        try { Promise.resolve(chrome.tabs.sendMessage(tab.id, { type: 'focuslockStateChanged' })).catch(() => {}); }
+        catch (_) { /* tab has no receiver yet */ }
+      }
+    }
+  }).catch(() => {});
+}
+
+function updateAiTopicPolicy(raw) {
+  const normalized = raw == null ? null : (Restricted?.normalizePolicy?.(raw) || null);
+  const changed = JSON.stringify(aiPolicyCache.policy) !== JSON.stringify(normalized);
+  if (aiPolicyCache.policy?.revision !== normalized?.revision) aiReviewCache.clear();
+  aiPolicyCache = { checkedAt: nowMs(), policy: normalized, error: '' };
+  if (changed) notifyRestrictedTabs();
+}
+
+async function getAiTopicPolicy(forceRefresh = false) {
+  if (!forceRefresh && aiPolicyCache.checkedAt > 0 && nowMs() - aiPolicyCache.checkedAt < AI_POLICY_TTL_MS) {
+    return aiPolicyCache;
+  }
+  if (typeof chrome.runtime?.sendNativeMessage !== 'function') {
+    return { checkedAt: nowMs(), policy: null, error: '' };
+  }
+  try {
+    const status = await chrome.runtime.sendNativeMessage('com.focuslock.browser', { type: 'restricted-status', version: 1 });
+    if (status?.ok === true) {
+      const normalized = Restricted?.normalizePolicy?.(status.restrictedBrowsing) || null;
+      if (aiPolicyCache.policy?.revision !== normalized?.revision) aiReviewCache.clear();
+      aiPolicyCache = { checkedAt: nowMs(), policy: normalized, error: '' };
+      return aiPolicyCache;
+    }
+    aiPolicyCache = {
+      checkedAt: nowMs(),
+      policy: aiPolicyCache.policy,
+      error: nativeError(status, 'AI topic tracking is unavailable.'),
+    };
+    return aiPolicyCache;
+  } catch (error) {
+    const text = String(error?.message || '');
+    if (/not found|not registered|forbidden|disconnected|exited/i.test(text) && !aiPolicyCache.policy) {
+      aiPolicyCache = { checkedAt: nowMs(), policy: null, error: '' };
+      return aiPolicyCache;
+    }
+    aiPolicyCache = {
+      checkedAt: nowMs(),
+      policy: aiPolicyCache.policy,
+      error: nativeError(error, 'AI topic tracking is unavailable.'),
+    };
+    return aiPolicyCache;
+  }
+}
 
 async function restrictedGate(url) {
   let state = await ensureState();
@@ -154,6 +222,44 @@ async function restrictedNativeRequest(message, sender) {
     }
     return { ok: true, mediaUrl, revision: result.revision };
   }
+  if (message.type === 'restrictedReview') {
+    const candidates = Restricted.sanitizeCandidates(message.candidates, gate.site);
+    if (!candidates.length) return { ok: true, decisions: {}, revision: gate.policy.revision };
+    const decisions = {};
+    const uncached = [];
+    for (const candidate of candidates) {
+      const cacheKey = `${gate.policy.revision}:${gate.site}:${candidate.id}`;
+      if (aiReviewCache.has(cacheKey)) decisions[candidate.id] = aiReviewCache.get(cacheKey);
+      else uncached.push(candidate);
+    }
+    if (uncached.length > 0) {
+      let result;
+      try {
+        result = await chrome.runtime.sendNativeMessage('com.focuslock.browser', {
+          type: 'restricted-review', version: 1, site: gate.site, candidates: uncached,
+        });
+      } catch (error) { return { ok: false, error: nativeError(error, 'AI topic review is temporarily unavailable.') }; }
+      if (!result || result.ok !== true || result.revision !== gate.policy.revision || !Array.isArray(result.allowedIds)) {
+        return { ok: false, error: nativeError(result, 'AI topic review is stale or unavailable.') };
+      }
+      const after = await restrictedGate(originalUrl);
+      if (after?.failure) return { ok: false, error: after.failure };
+      if (!after || after.site !== gate.site || after.policy.revision !== gate.policy.revision) {
+        return { ok: false, error: 'FocusLock rules changed. Refresh to recheck topics.' };
+      }
+      const allowedSet = new Set(result.allowedIds.filter(id => typeof id === 'string'));
+      for (const candidate of uncached) {
+        const allowed = allowedSet.has(candidate.id);
+        decisions[candidate.id] = allowed;
+        if (aiReviewCache.size >= 500) {
+          const oldest = aiReviewCache.keys().next().value;
+          if (oldest !== undefined) aiReviewCache.delete(oldest);
+        }
+        aiReviewCache.set(`${gate.policy.revision}:${gate.site}:${candidate.id}`, allowed);
+      }
+    }
+    return { ok: true, decisions, revision: gate.policy.revision };
+  }
   return { ok: false, error: 'Unsupported restricted browsing request.' };
 }
 const CURSOR_KEY = 'focuslock.sessionCursor';
@@ -246,14 +352,17 @@ async function refreshDailyFocus() {
 }
 async function recheckWebsites() {
   const tabs = await chrome.tabs.query({});
+  const currentState = await ensureState();
   await Promise.allSettled(tabs.filter(tab => tab.id >= 0).map(async tab => {
     if (/^https?:/.test(tab.url || '')) return enforceTab(tab.id, tab.url);
     if (!(tab.url || '').startsWith(chrome.runtime.getURL('blocked/blocked.html'))) return;
     const page = new URL(tab.url);
-    if (page.searchParams.get('mode') !== 'frog') return;
+    const mode = page.searchParams.get('mode') || '';
     const original = page.searchParams.get('url');
     if (!/^https?:\/\//i.test(original || '')) return;
-    if (!verdictFor(original, await ensureState()).blocked) {
+    const v = verdictFor(original, currentState);
+    if ((mode === 'frog' && !v.blocked) || (mode === 'frog' && restrictedSiteForVerdict(original, v, currentState))
+        || (['blacklist', 'daily-limit', 'earned-time'].includes(mode) && (!v.blocked || restrictedSiteForVerdict(original, v, currentState)))) {
       mem.lastEnforced.delete(tab.id);
       mem.lastAttempt.delete(tab.id);
       return chrome.tabs.update(tab.id, { url: original });
@@ -891,7 +1000,14 @@ async function enforceTab(tabId, url) {
   // Record that a verdict was delivered for this tab+URL so secondary
   // enforcement points (tabs.onUpdated) can skip duplicate work.
   mem.lastEnforced.set(tabId, url);
-  if (!v.blocked) return;
+  const restrictedSite = restrictedSiteForVerdict(url, v, state);
+  if (!v.blocked || restrictedSite) {
+    if (tabId >= 0 && Restricted?.siteForUrl?.(url)) {
+      try { Promise.resolve(chrome.tabs.sendMessage?.(tabId, { type: 'focuslockStateChanged' })).catch(() => {}); }
+      catch (_) { /* tab may not have content script mounted yet */ }
+    }
+    return;
+  }
   // log + redirect
   const domain = M.domainOf(url);
   const previousAttempt = mem.lastAttempt.get(tabId);
@@ -1065,12 +1181,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   let extensionPagePath = '';
   try { if (fromExtensionPage) extensionPagePath = new URL(sender.url).pathname; } catch (_) { /* malformed sender URL */ }
   if (!msg || typeof msg.type !== 'string' || sender.id !== chrome.runtime.id ||
-      (msg.type === 'verdict' ? (!fromExtensionPage && !fromContentScript) : !fromExtensionPage)) {
+      (['verdict', 'restrictedReview'].includes(msg.type) ? (!fromExtensionPage && !fromContentScript) : !fromExtensionPage)) {
     sendResponse({ ok: false, error: 'Untrusted message sender.' });
     return false;
   }
   if (msg.type === 'verdict' && (typeof msg.url !== 'string' || (fromContentScript && msg.url !== sender.url))) {
     sendResponse({ ok: false, error: 'Invalid verdict request.' });
+    return false;
+  }
+  if (msg.type === 'restrictedReview' && (!fromContentScript || (sender.frameId != null && sender.frameId !== 0) ||
+      typeof msg.url !== 'string' || msg.url !== sender.url || !Restricted?.siteForUrl?.(msg.url))) {
+    sendResponse({ ok: false, error: 'Topic review is available only on eligible restricted pages.' });
     return false;
   }
   if (msg.type === 'restrictedStatus' && !['/blocked/blocked.html', '/restricted/restricted.html'].includes(extensionPagePath)) {
@@ -1082,7 +1203,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return false;
   }
   (async () => {
-    if (['restrictedStatus', 'restrictedSearch', 'restrictedPlay'].includes(msg.type)) {
+    if (['restrictedStatus', 'restrictedSearch', 'restrictedPlay', 'restrictedReview'].includes(msg.type)) {
       sendResponse(await restrictedNativeRequest(msg, sender));
       return;
     }
@@ -1090,13 +1211,32 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg.type === 'verdict') {
       if (fromContentScript && sender.tab.id === mem.cur.tabId && mem.focused) await flushActiveSlice(nowMs());
       const cached = verdictFor(msg.url, state, nowMs());
+      let effectiveState = state;
+      let verdict = cached;
       if (cached.blocked) {
-        sendResponse({ ...cached, watch: watchesSharedTarget(msg.url, state) });
         void refreshCloudBeforeVerdict().catch(() => {});
       } else {
-        const updated = await refreshCloudBeforeVerdict();
-        sendResponse({ ...verdictFor(msg.url, updated, nowMs()), watch: watchesSharedTarget(msg.url, updated) });
+        effectiveState = await refreshCloudBeforeVerdict();
+        verdict = verdictFor(msg.url, effectiveState, nowMs());
       }
+      const restrictedSite = restrictedSiteForVerdict(msg.url, verdict, effectiveState);
+      let aiTracking = false;
+      let aiRevision = '';
+      let aiError = '';
+      if (restrictedSite) {
+        const ai = await getAiTopicPolicy();
+        aiTracking = Boolean(ai.policy && ai.policy.sites.includes(restrictedSite));
+        aiRevision = aiTracking ? ai.policy.revision : '';
+        aiError = ai.error || '';
+      }
+      sendResponse({
+        ...verdict,
+        restrictedSite,
+        aiTracking,
+        aiRevision,
+        aiError,
+        watch: watchesSharedTarget(msg.url, effectiveState),
+      });
     } else if (msg.type === 'todayStats') {
       await flushActiveSlice(nowMs());
       const key = Store.todayKey();
@@ -1253,6 +1393,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       } else {
         state.snoozes[domain] = nowMs() + 5 * 60000;
         await Store.save(state); mem.state = state;
+        await recheckWebsites();
         sendResponse({ ok: true, until: state.snoozes[domain] });
       }
     } else if (msg.type === 'refresh') {

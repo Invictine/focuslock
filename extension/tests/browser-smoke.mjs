@@ -183,6 +183,202 @@ try {
   assert.equal(tick.frog.locked, false, 'Frog releases only after focus requirement and task completion');
   checks.push('Browser Frog and focus timer state survive background updates and release only after both requirements pass');
 
+  // Verify default on-site restricted YouTube & X mode (search + video only when blocked by earned-time).
+  await worker.evaluate(async () => {
+    await FocusLockStore.update(state => {
+      state.lists = [];
+      state.stats = {};
+      state.leisureStats = {};
+      state.snoozes = {};
+      state.permanentSites = [];
+      state.browserFrog = self.FocusLockFeatures.frogState({ enabled: false });
+      state.focusTimer = null;
+      state.cloudSites = [
+        { domain: 'youtube.com', isBlocked: true },
+        { domain: 'x.com', isBlocked: true },
+      ];
+      state.cloudSitesLoaded = true;
+      state.cloudSitesSyncedAt = Date.now();
+      state.cloudPolicy = {
+        state: { creditBalanceSeconds: 0, lastResetDate: FocusLockStore.todayKey(), totalScrollSecondsToday: 0 },
+        groups: [], limits: [], schedules: [],
+      };
+      return state;
+    });
+    mem.state = await FocusLockStore.load();
+  });
+  await account.evaluate(() => chrome.runtime.sendMessage({ type: 'refresh' }));
+
+  const ytRestrictedVerdict = await account.evaluate(
+    url => chrome.runtime.sendMessage({ type: 'verdict', url }),
+    'https://www.youtube.com/',
+  );
+  assert.equal(ytRestrictedVerdict.blocked, true);
+  assert.equal(ytRestrictedVerdict.mode, 'earned-time');
+  assert.equal(ytRestrictedVerdict.restrictedSite, 'youtube');
+  assert.equal(ytRestrictedVerdict.aiTracking, false);
+
+  const xRestrictedVerdict = await account.evaluate(
+    url => chrome.runtime.sendMessage({ type: 'verdict', url }),
+    'https://x.com/home',
+  );
+  assert.equal(xRestrictedVerdict.blocked, true);
+  assert.equal(xRestrictedVerdict.mode, 'earned-time');
+  assert.equal(xRestrictedVerdict.restrictedSite, 'x');
+  assert.equal(xRestrictedVerdict.aiTracking, false);
+
+  await context.route('https://www.youtube.com/**', async (route) => {
+    const u = new URL(route.request().url());
+    if (u.pathname.startsWith('/watch')) {
+      return route.fulfill({
+        status: 200,
+        contentType: 'text/html',
+        body: `<!doctype html><html><head><title>Rust async tutorial - YouTube</title></head><body>
+          <div id="masthead"><form action="/results"><input name="search_query" value="rust async"></form></div>
+          <ytd-watch-flexy video-id="dQw4w9WgXcQ">
+            <div id="columns">
+              <div id="primary">
+                <div id="movie_player"><video></video></div>
+                <ytd-watch-metadata><h1>Rust async tutorial</h1></ytd-watch-metadata>
+                <div id="comments"><div id="contents"><div>Comment</div></div></div>
+              </div>
+              <div id="secondary"><div id="related"><div id="items"><div>Up next</div></div></div></div>
+            </div>
+          </ytd-watch-flexy>
+        </body></html>`,
+      });
+    }
+    if (u.pathname === '/results') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'text/html',
+        body: `<!doctype html><html><head><title>rust async - YouTube</title></head><body>
+          <div id="masthead"><form action="/results"><input name="search_query" value="rust async"></form></div>
+          <ytd-search><div id="contents">
+            <ytd-video-renderer><a id="video-title" href="/shorts/dQw4w9WgXcQ">Rust Async Short</a></ytd-video-renderer>
+            <ytd-shelf-renderer><div>People also watched</div></ytd-shelf-renderer>
+          </div></ytd-search>
+        </body></html>`,
+      });
+    }
+    return route.fulfill({
+      status: 200,
+      contentType: 'text/html',
+      body: `<!doctype html><html><head><title>YouTube</title></head><body>
+        <div id="masthead"><form action="/results"><input name="search_query"></form></div>
+        <ytd-browse page-subtype="home"><ytd-rich-grid-renderer><div id="contents"><div id="home-card">Feed item</div></div></ytd-rich-grid-renderer></ytd-browse>
+      </body></html>`,
+    });
+  });
+
+  await context.route('https://x.com/**', async (route) => {
+    const u = new URL(route.request().url());
+    if (u.pathname === '/search') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'text/html',
+        body: `<!doctype html><html><head><title>Search / X</title></head><body>
+          <main role="main">
+            <div data-testid="primaryColumn">
+              <div data-testid="cellInnerDiv" id="video-cell">
+                <article data-testid="tweet">
+                  <div data-testid="tweetText">Rust memory model walkthrough</div>
+                  <a href="/alice/status/987654321098765432"><time>1h</time></a>
+                  <div data-testid="videoComponent"><video></video></div>
+                </article>
+              </div>
+              <div data-testid="cellInnerDiv" id="text-cell">
+                <article data-testid="tweet">
+                  <div data-testid="tweetText">Hot take without video</div>
+                  <a href="/bob/status/111222333444555666"><time>2h</time></a>
+                </article>
+              </div>
+            </div>
+            <div data-testid="sidebarColumn">Trends</div>
+          </main>
+        </body></html>`,
+      });
+    }
+    return route.fulfill({
+      status: 200,
+      contentType: 'text/html',
+      body: `<!doctype html><html><head><title>Home / X</title></head><body>
+        <main role="main">
+          <div data-testid="primaryColumn"><div aria-label="Timeline: Your Home Timeline"><div>Timeline post</div></div></div>
+          <div data-testid="sidebarColumn">What is happening</div>
+        </main>
+      </body></html>`,
+    });
+  });
+
+  const ytPage = await context.newPage();
+  ytPage.on('pageerror', error => errors.push(error.message));
+  await ytPage.goto('https://www.youtube.com/');
+  await ytPage.locator('#focuslock-restricted-panel').waitFor({ state: 'visible' });
+  assert.equal(new URL(ytPage.url()).hostname, 'www.youtube.com');
+  assert.equal(await ytPage.locator('html').getAttribute('data-focuslock-restricted'), 'youtube');
+  assert.equal(await ytPage.locator('ytd-browse').isHidden(), true, 'YouTube home feed stays hidden');
+  assert.equal(await ytPage.locator('input[name="search_query"]').first().isVisible(), true, 'YouTube search input remains usable');
+
+  await ytPage.goto('https://www.youtube.com/results?search_query=rust+async');
+  await ytPage.waitForFunction(() => document.documentElement.getAttribute('data-focuslock-route') === 'search');
+  assert.equal(await ytPage.locator('#video-title').getAttribute('href'), '/watch?v=dQw4w9WgXcQ', 'Shorts search links rewrite to /watch');
+  assert.equal(await ytPage.locator('ytd-shelf-renderer').isHidden(), true, 'Non-video search shelves are hidden');
+
+  await ytPage.goto('https://www.youtube.com/shorts/dQw4w9WgXcQ');
+  await ytPage.waitForURL('https://www.youtube.com/watch?v=dQw4w9WgXcQ', { timeout: 10000 });
+  await ytPage.waitForFunction(() => document.documentElement.getAttribute('data-focuslock-route') === 'watch');
+  assert.equal(await ytPage.locator('#movie_player').isVisible(), true, 'Watch video player remains visible');
+  assert.equal(await ytPage.locator('#secondary').isHidden(), true, 'Watch recommendations sidebar is hidden');
+  assert.equal(await ytPage.locator('#comments').isHidden(), true, 'Watch comments section is hidden');
+
+  // Positive earned balance lifts restricted mode cleanly without blocking.
+  await worker.evaluate(async () => {
+    await FocusLockStore.update(state => {
+      state.cloudPolicy.state.creditBalanceSeconds = 120;
+      return state;
+    });
+    mem.state = await FocusLockStore.load();
+  });
+  await ytPage.reload();
+  await ytPage.waitForFunction(() => !document.documentElement.hasAttribute('data-focuslock-restricted'));
+  assert.equal(await ytPage.locator('#secondary').isVisible(), true, 'Sidebar returns when earned balance unlocks YouTube');
+
+  // Restore zero balance and test X restricted mode + Permalock boundary separation.
+  await worker.evaluate(async () => {
+    await FocusLockStore.update(state => {
+      state.cloudPolicy.state.creditBalanceSeconds = 0;
+      state.permanentSites = ['youtube.com'];
+      return state;
+    });
+    mem.state = await FocusLockStore.load();
+  });
+  const ytPermaVerdict = await account.evaluate(
+    url => chrome.runtime.sendMessage({ type: 'verdict', url }),
+    'https://www.youtube.com/',
+  );
+  assert.equal(ytPermaVerdict.blocked, true);
+  assert.equal(ytPermaVerdict.mode, 'permanent');
+  assert.equal(ytPermaVerdict.restrictedSite || '', '', 'Permalock must never downgrade to restricted mode');
+
+  const xPage = await context.newPage();
+  xPage.on('pageerror', error => errors.push(error.message));
+  await xPage.goto('https://x.com/home');
+  await xPage.locator('#focuslock-restricted-panel').waitFor({ state: 'visible' });
+  await xPage.locator('#focuslock-x-bar').waitFor({ state: 'visible' });
+  assert.equal(new URL(xPage.url()).hostname, 'x.com');
+  assert.equal(await xPage.locator('[data-testid="sidebarColumn"]').isHidden(), true, 'X sidebar is hidden on home');
+
+  await xPage.goto('https://x.com/search?q=rust');
+  await xPage.waitForFunction(() => document.documentElement.getAttribute('data-focuslock-route') === 'search');
+  assert.equal(await xPage.locator('#video-cell').isVisible(), true, 'X video post remains visible in search');
+  assert.equal(await xPage.locator('#text-cell').isHidden(), true, 'X non-video post is hidden in search');
+  await ytPage.close();
+  await xPage.close();
+  await context.unroute('https://www.youtube.com/**');
+  await context.unroute('https://x.com/**');
+  checks.push('Zero-credit YouTube and X load in restricted search-and-video mode while unlocking with credit and keeping Permalock hard-blocked');
+
   assert.deepEqual(errors, [], 'Popup and account page have no uncaught runtime errors');
   const report = { realExtension: true, signedIn: false, checks, pageErrors: errors,
     limitations: ['A signed-in cross-device round trip requires a real account and Android device.'] };

@@ -24,7 +24,8 @@
   "content_scripts": [
     {
       "matches": ["http://*/*", "https://*/*"],
-      "js": ["content/content-guard.js"],
+      "css": ["content/restricted.css"],
+      "js": ["src/restricted.js", "content/site-restrictor.js", "content/content-guard.js"],
       "run_at": "document_start",
       "all_frames": false
     }

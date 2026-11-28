@@ -25,6 +25,7 @@
     let missingHostFailures = 0;
     let connectedAt = 0;
     let policyHandler = null;
+    let restrictedHandler = null;
 
     function listen(event, handler) {
       if (!event || typeof event.addListener !== 'function') return;
@@ -212,6 +213,9 @@
       });
       if (nextPort.onMessage) portListen(nextPort.onMessage, (message) => {
         if (!running || port !== nextPort || generation !== ownGeneration || message?.ok !== true) return;
+        if (restrictedHandler && message.restrictedBrowsing !== undefined) {
+          safely(restrictedHandler(message.restrictedBrowsing));
+        }
         const policy = message.desktopFrog;
         if (!policy || typeof policy !== 'object' || typeof policy.setupComplete !== 'boolean' ||
             typeof policy.enabled !== 'boolean' || typeof policy.emergencyDisabled !== 'boolean' ||
@@ -231,7 +235,7 @@
       else requestHeartbeat();
     }
 
-    function start(chromeApi, onPolicy) {
+    function start(chromeApi, onPolicy, onRestrictedBrowsing) {
       if (running) return;
       if (!chromeApi || !chromeApi.runtime || typeof chromeApi.runtime.connectNative !== 'function' ||
           !chromeApi.windows || typeof chromeApi.windows.getAll !== 'function' ||
@@ -239,6 +243,7 @@
           !chromeApi.extension || typeof chromeApi.extension.isAllowedIncognitoAccess !== 'function') return;
       api = chromeApi;
       policyHandler = typeof onPolicy === 'function' ? onPolicy : null;
+      restrictedHandler = typeof onRestrictedBrowsing === 'function' ? onRestrictedBrowsing : null;
       running = true;
 
       const changed = () => requestHeartbeat();
@@ -283,6 +288,7 @@
       }
       api = null;
       policyHandler = null;
+      restrictedHandler = null;
       collecting = false;
       collectionDirty = false;
       collectionGeneration += 1;

@@ -14,11 +14,15 @@ const state = {
   schedules: [], nuclear: { active: false, until: 0, allow: [] }, snoozes: {}, stats: {},
   blockedLog: [], blockedTotal: 0, strictMode: false, strictEndsAt: 0, settings: { idleTimeoutSec: 60 },
 };
+const tabUpdates = [];
+let nativeMessageHandler = async () => ({ ok: true, restrictedBrowsing: null });
 const chrome = {
   runtime: { id: 'focuslock-test', getURL: (p) => `chrome-extension://focuslock-test/${p}`,
-    onMessage: event('message'), onInstalled: event('installed'), onStartup: event('startup') },
+    onMessage: event('message'), onInstalled: event('installed'), onStartup: event('startup'),
+    async sendNativeMessage(host, payload) { return nativeMessageHandler(host, payload); } },
+  permissions: { async contains() { return true; } },
   tabs: { onActivated: event('activated'), onUpdated: event('updated'), onRemoved: event('removed'),
-    async query() { return activeTabs; }, async update() {}, async get(id) { return tabsById.get(id) || {}; } },
+    async query() { return activeTabs; }, async update(tabId, info) { tabUpdates.push({ tabId, ...info }); }, async get(id) { return tabsById.get(id) || {}; } },
   windows: { WINDOW_ID_NONE: -1, onFocusChanged: event('focus'), async getLastFocused() { return { focused: true }; } },
   webNavigation: { onBeforeNavigate: event('beforeNavigate'), onHistoryStateUpdated: event('history'), onReferenceFragmentUpdated: event('fragment') },
   alarms: { onAlarm: event('alarm'), async create() {} },
@@ -46,6 +50,8 @@ context.self.FocusLockStore = {
   async load() { return structuredClone(state); }, async save() {}, todayKey() { return '2026-09-27'; },
   defaultState() { return structuredClone(state); },
 };
+const restrictedJs = await fs.readFile(new URL('../src/restricted.js', import.meta.url), 'utf8');
+vm.runInContext(restrictedJs, context);
 const desktopBridge = await fs.readFile(new URL('../src/desktop-bridge.js', import.meta.url), 'utf8');
 context.importScripts = (...paths) => {
   if (paths.includes('../src/desktop-bridge.js')) vm.runInContext(desktopBridge, context);
@@ -343,5 +349,67 @@ context.__live = { ok: true, signedIn: true, userId: 'A', isCurrent: async () =>
   sites: [{ domain: 'stale.example', isBlocked: true }], prefs: { strictMode: true } };
 await vm.runInContext('syncCloud("live", __live)', context);
 assert.equal(savedState.cloudSites[0].domain, 'b.example', 'Old account push cannot replace new account rules');
+
+// YouTube and X under earned-time or blacklist blocks stay on-site in restricted
+// mode instead of redirecting to blocked.html, while stronger boundaries still redirect.
+tabUpdates.length = 0;
+nativeMessageHandler = async () => ({ ok: true, restrictedBrowsing: null });
+vm.runInContext('aiPolicyCache = { checkedAt: 0, policy: null, error: "" }; aiReviewCache.clear()', context);
+await resetState({
+  ...fundedState,
+  lists: [],
+  cloudSites: [{ domain: 'youtube.com', isBlocked: true }, { domain: 'x.com', isBlocked: true }],
+  cloudPolicy: { state: { creditBalanceSeconds: 0, lastResetDate: '2026-09-27' }, groups: [], limits: [], schedules: [] },
+});
+await handlers.beforeNavigate({ tabId: 40, frameId: 0, url: 'https://www.youtube.com/' });
+await handlers.beforeNavigate({ tabId: 41, frameId: 0, url: 'https://x.com/home' });
+assert.equal(tabUpdates.length, 0, 'Eligible blocked YouTube and X load without redirecting to blocked.html');
+const ytVerdict = await send({ type: 'verdict', url: 'https://www.youtube.com/' }, { id: 'focuslock-test', tab: { id: 40 }, url: 'https://www.youtube.com/' });
+assert.equal(ytVerdict.blocked, true);
+assert.equal(ytVerdict.restrictedSite, 'youtube');
+assert.equal(ytVerdict.aiTracking, false);
+
+// Optional AI topic tracking layers on top when enabled in native settings.
+let reviewCalls = 0;
+nativeMessageHandler = async (_host, payload) => {
+  if (payload.type === 'restricted-status') return { ok: true, restrictedBrowsing: { sites: ['youtube'], revision: 'rev-1' } };
+  if (payload.type === 'restricted-review') {
+    reviewCalls += 1;
+    return { ok: true, allowedIds: ['WUvTyaaNkzM'], revision: 'rev-1' };
+  }
+  return { ok: false };
+};
+vm.runInContext('aiPolicyCache = { checkedAt: 0, policy: null, error: "" }; aiReviewCache.clear()', context);
+const ytAiVerdict = await send({ type: 'verdict', url: 'https://www.youtube.com/results?search_query=calculus' },
+  { id: 'focuslock-test', tab: { id: 40 }, url: 'https://www.youtube.com/results?search_query=calculus' });
+assert.equal(ytAiVerdict.restrictedSite, 'youtube');
+assert.equal(ytAiVerdict.aiTracking, true);
+assert.equal(ytAiVerdict.aiRevision, 'rev-1');
+
+const review = await send({
+  type: 'restrictedReview',
+  url: 'https://www.youtube.com/results?search_query=calculus',
+  candidates: [
+    { id: 'WUvTyaaNkzM', title: 'Essence of calculus', description: 'Math' },
+    { id: 'cooking1234', title: 'Pasta recipe', description: 'Food' },
+  ],
+}, { id: 'focuslock-test', frameId: 0, tab: { id: 40 }, url: 'https://www.youtube.com/results?search_query=calculus' });
+assert.equal(review.ok, true);
+assert.deepEqual(JSON.parse(JSON.stringify(review.decisions)), { WUvTyaaNkzM: true, cooking1234: false });
+// Cached result avoids re-running Codex on watch navigation under the same revision.
+const cachedWatchReview = await send({
+  type: 'restrictedReview',
+  url: 'https://www.youtube.com/watch?v=WUvTyaaNkzM',
+  candidates: [{ id: 'WUvTyaaNkzM', title: 'Essence of calculus', description: 'Math' }],
+}, { id: 'focuslock-test', frameId: 0, tab: { id: 40 }, url: 'https://www.youtube.com/watch?v=WUvTyaaNkzM' });
+assert.equal(cachedWatchReview.decisions.WUvTyaaNkzM, true);
+assert.equal(reviewCalls, 1);
+
+// Permalock still hard-redirects YouTube to blocked.html even when previously eligible.
+tabUpdates.length = 0;
+await resetState({ ...savedState, permanentSites: ['youtube.com'] });
+await handlers.beforeNavigate({ tabId: 40, frameId: 0, url: 'https://www.youtube.com/' });
+assert.equal(tabUpdates.length, 1);
+assert.match(tabUpdates[0].url, /blocked\/blocked\.html/);
 
 console.log('extension enforcement regression tests passed');
