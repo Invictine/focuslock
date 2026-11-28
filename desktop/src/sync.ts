@@ -170,6 +170,9 @@ export const syncApi = {
   getState: api.focus.getState,
   getHistory: api.focus.getHistory,
   savePrefs: api.focus.savePrefs,
+  recordWork: api.focus.recordWork,
+  getTickTickConnection: api.ticktick.getConnection,
+  saveTickTickConnection: api.ticktick.saveConnection,
   listGroups: api.groups.listGroups,
   saveGroups: api.groups.saveGroups,
 };

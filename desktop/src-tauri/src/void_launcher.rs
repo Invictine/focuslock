@@ -588,8 +588,7 @@ fn spawn_stdout_reader(
                         }
                         if matches!(action, VoidAction::OpenFocuslock) {
                             if let Some(window) = app.get_webview_window("main") {
-                                let _ = window.show();
-                                let _ = window.set_focus();
+                                crate::background::show_main(window.app_handle());
                             }
                         }
                         let _ = app.emit("focuslock-void-action", action);

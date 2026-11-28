@@ -68,6 +68,8 @@
 }
 .blocker-frog {
   width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   display: grid;
   gap: 2px;
   padding: 16px;
@@ -83,10 +85,12 @@
 .blocker-frog strong {
   color: var(--fl-on-surface, #eee9e7);
   font-size: 16px;
+  overflow-wrap: anywhere;
 }
 .blocker-frog small {
   color: var(--fl-on-surface-variant, #bbb4b1);
   font-size: 12px;
+  overflow-wrap: anywhere;
 }
 .blocker-progress {
   width: 100%;
@@ -115,6 +119,7 @@
 .blocker-chip {
   display: inline-flex;
   align-items: center;
+  max-width: 100%;
   gap: 6px;
   padding: 5px 10px;
   border: 1px solid var(--fl-outline-variant, #353235);
@@ -123,6 +128,7 @@
   background: var(--fl-surface-container-high, #232326);
   font-size: 12px;
   line-height: 1.2;
+  overflow-wrap: anywhere;
 }
 .blocker-chip.website {
   background: var(--fl-surface-container-highest, #2d2d31);
@@ -157,6 +163,14 @@
 .blocker-secondary:hover {
   background: var(--fl-surface-container-highest, #2d2d31);
 }
+.blocker-primary:focus-visible,
+.blocker-secondary:focus-visible {
+  outline: 2px solid var(--fl-primary, #dfbdb6);
+  outline-offset: 2px;
+}
+.blocker-card:focus {
+  outline: none;
+}
 .blocker-complete {
   margin: 0;
   padding: 12px 16px;
@@ -168,5 +182,19 @@
 @media (max-width: 600px) {
   .blocker-card {
     padding: 24px 18px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .blocker-primary:hover {
+    filter: none;
+  }
+}
+@media (forced-colors: active) {
+  .blocker-card,
+  .blocker-pill,
+  .blocker-chip,
+  .blocker-primary,
+  .blocker-secondary {
+    border: 1px solid CanvasText;
   }
 }

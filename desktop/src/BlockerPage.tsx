@@ -133,6 +133,13 @@ export default function BlockerPage() {
   const [blocker, setBlocker] = useState<BlockerPayload | null>(null);
   const { state: frog } = useFrogState();
   const dismissSentRef = useRef(false);
+  const cardRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (blocker?.visible !== false && blocker?.reason) {
+      cardRef.current?.focus();
+    }
+  }, [blocker?.visible, blocker?.reason, blocker?.target]);
 
   useEffect(() => {
     if (!native) return;
@@ -193,7 +200,7 @@ export default function BlockerPage() {
   if (!native) {
     return (
       <main className="blocker-page">
-        <section className="blocker-card">
+        <section className="blocker-card" ref={cardRef} tabIndex={-1}>
           <p className="blocker-pill boundary">FocusLock</p>
           <h1>Blocked</h1>
           <p className="blocker-copy">
@@ -208,7 +215,7 @@ export default function BlockerPage() {
   if (reason === "frog") {
     return (
       <main className="blocker-page" role="dialog" aria-modal="true" aria-labelledby="blocker-title">
-        <section className="blocker-card">
+        <section className="blocker-card" ref={cardRef} tabIndex={-1}>
           <p className="blocker-pill hard-lock">
             <FrogGlyph size={13} /> Hard lock
           </p>
@@ -270,7 +277,7 @@ export default function BlockerPage() {
   if (reason === "limit") {
     return (
       <main className="blocker-page" role="dialog" aria-modal="true" aria-labelledby="blocker-title">
-        <section className="blocker-card">
+        <section className="blocker-card" ref={cardRef} tabIndex={-1}>
           <p className="blocker-pill limit">Daily limit</p>
           <h1 id="blocker-title">Daily limit reached</h1>
           <p className="blocker-copy">
@@ -297,7 +304,7 @@ export default function BlockerPage() {
     // there is no removal, credit or emergency-pass path from here.
     return (
       <main className="blocker-page" role="dialog" aria-modal="true" aria-labelledby="blocker-title">
-        <section className="blocker-card">
+        <section className="blocker-card" ref={cardRef} tabIndex={-1}>
           <p className="blocker-pill permanent">
             <ShieldGlyph /> Permanent
           </p>

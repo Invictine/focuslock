@@ -15,6 +15,7 @@ mod restricted_browsing;
 mod restricted_catalog;
 mod restricted_command;
 mod restricted_provider;
+mod ticktick;
 mod tracking;
 mod uninstall_guard;
 mod void_launcher;
@@ -123,7 +124,15 @@ fn main() {
             }
             _ => {}
         })
+        .manage(ticktick::TickTickOAuthRuntime::default())
         .invoke_handler(tauri::generate_handler![
+            ticktick::ticktick_verify_token,
+            ticktick::ticktick_start_oauth,
+            ticktick::ticktick_poll_oauth,
+            ticktick::ticktick_complete_oauth_manual,
+            ticktick::ticktick_cancel_oauth,
+            ticktick::ticktick_refresh_token,
+            ticktick::ticktick_fetch_sync_data,
             uninstall_guard::sync_strict_uninstall_guard,
             auth::get_browser_auth_state,
             auth::get_browser_auth_token,

@@ -1,6 +1,7 @@
 /* Compact monochrome Frog strip. The native launcher owns the full workflow. */
 .frog-card {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   margin-bottom: 12px;
@@ -20,11 +21,15 @@
 }
 .frog-card-title p,
 .frog-task,
-.frog-task-meta {
+.frog-task-meta,
+.frog-hint {
   margin: 2px 0 0;
   color: var(--fl-on-surface-variant);
   font-size: 11px;
   line-height: 1.4;
+}
+.frog-hint {
+  flex: 1 1 240px;
 }
 .frog-task {
   min-width: 0;
@@ -43,7 +48,7 @@
 }
 .frog-open-button {
   min-height: 32px;
-  padding: 0 12px;
+  padding: 6px 12px;
   border: 1px solid var(--fl-outline);
   border-radius: var(--fl-radius-small);
   color: var(--fl-on-surface);
@@ -51,6 +56,7 @@
   font: inherit;
   font-size: 11px;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
 }
 .frog-open-button:hover:not(:disabled) {
@@ -61,9 +67,11 @@
   cursor: wait;
 }
 .frog-launcher-error {
+  flex-basis: 100%;
   margin: 0;
   color: var(--fl-error);
   font-size: 11px;
+  overflow-wrap: anywhere;
 }
 .void-launcher-live-status {
   position: fixed;
@@ -78,14 +86,66 @@
   max-height: min(86vh, 760px);
   overflow-y: auto;
 }
+.frog-picker-form {
+  display: grid;
+  gap: 14px;
+}
 .frog-dialog .primary-button {
-  color: #111;
-  background: #eee;
-  border-color: #eee;
+  color: var(--fl-on-primary);
+  background: var(--fl-primary);
+  border-color: var(--fl-primary);
 }
 .frog-dialog :is(input, button):focus-visible {
-  outline: 2px solid #aaa;
+  outline: 2px solid var(--fl-primary);
   outline-offset: 3px;
+}
+.frog-text-input,
+.frog-setup-add input {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--fl-outline-variant);
+  border-radius: var(--fl-radius-small);
+  color: var(--fl-on-surface);
+  background: var(--fl-surface-container-lowest);
+  font: inherit;
+  font-size: 13px;
+}
+.frog-quick-list {
+  display: grid;
+  gap: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.frog-quick-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--fl-outline-variant);
+  border-radius: var(--fl-radius-small);
+  background: var(--fl-surface-container-low);
+  color: var(--fl-on-surface);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.frog-quick-item:hover,
+.frog-quick-item.selected {
+  border-color: var(--fl-primary);
+  background: var(--fl-surface-container-high);
+}
+.frog-quick-item strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.frog-quick-item small {
+  flex: none;
+  color: var(--fl-on-surface-variant);
+  font-size: 11px;
 }
 .frog-picker-section {
   display: grid;
@@ -94,14 +154,14 @@
 .frog-picker-section > .section-label {
   margin: 0;
 }
-.frog-setup-dialog { display: grid; gap: 16px; padding: 24px; background: var(--fl-surface-container, #171717); color: var(--fl-on-surface, #eee); border: 1px solid var(--fl-outline-variant, #444); border-radius: var(--fl-radius-medium, 12px); }
-.frog-setup-backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 20px; background: rgb(0 0 0 / 55%); }
+.frog-setup-dialog { display: grid; gap: 16px; padding: 24px; background: var(--fl-surface-container); color: var(--fl-on-surface); border: 1px solid var(--fl-outline-variant); border-radius: var(--fl-radius-medium); }
+.frog-setup-backdrop { position: fixed; inset: 0; z-index: 999; display: grid; place-items: center; padding: 20px; background: color-mix(in srgb, var(--fl-background) 78%, transparent); }
 .frog-setup-dialog h2, .frog-setup-dialog p { margin: 0; }
 .frog-setup-dialog fieldset { border: 0; padding: 0; margin: 0; }
 .frog-setup-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .frog-setup-chips label, .frog-setup-chip { padding: 7px 9px; border: 1px solid var(--fl-outline-variant); border-radius: var(--fl-radius-small); background: transparent; color: var(--fl-on-surface); font: inherit; font-size: 12px; }
 .frog-setup-add, .frog-setup-actions { display: flex; gap: 8px; align-items: center; }
-.frog-setup-add input { min-width: 0; flex: 1; }
+.frog-setup-add input { flex: 1; }
 .frog-setup-actions { justify-content: flex-end; }
 
 @media (max-width: 680px) {

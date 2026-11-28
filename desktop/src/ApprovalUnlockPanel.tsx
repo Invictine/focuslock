@@ -53,10 +53,10 @@ export default function ApprovalUnlockPanel() {
     </div>
     <p className="settings-card-copy">A trusted person can approve a one-time unlock for the current Strict Mode session. Permanent blocks are unchanged.</p>
     <label className="field-label" htmlFor="strict-guardian-email">Guardian email</label>
-    <div className="inline-form">
+    <form className="inline-form" onSubmit={(event) => { event.preventDefault(); void saveGuardian(); }}>
       <input id="strict-guardian-email" className="text-input" type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="guardian@example.com" disabled={busy || active} />
-      <button className="secondary-button" type="button" onClick={saveGuardian} disabled={busy || active || !email.trim()}>{busy ? "Saving…" : guardian ? "Update" : "Save"}</button>
-    </div>
+      <button className="secondary-button" type="submit" disabled={busy || active || !email.trim()}>{busy ? "Saving…" : guardian ? "Update" : "Save"}</button>
+    </form>
     {active && <p className="field-help">{guardian ? "Guardian settings are frozen until this commitment ends." : "No approval contact was configured. Add one after this commitment ends."}</p>}
     {active && <div className="approval-request-row"><div><strong>Need an unlock?</strong><p className="field-help">Current commitment ends {formatEnd(state?.strictEndsAt)}.</p></div><button className="primary-button" type="button" onClick={requestUnlock} disabled={busy || !canRequest}>{busy ? "Sending…" : "Request approval"}</button></div>}
     {!active && guardian && <p className="field-help">Guardian is configured and will receive requests while Strict Mode is active.</p>}

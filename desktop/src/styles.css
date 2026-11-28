@@ -426,7 +426,7 @@ button {
 }
 .stats-row {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 9px;
   margin-top: 18px;
 }
@@ -660,11 +660,53 @@ button {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-.inline-error {
+.inline-error,
+.error-text {
+  margin: 0;
   padding: 10px 12px;
   border-radius: 10px;
   color: var(--fl-on-error-container);
   background: var(--fl-error-container);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.success-text {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  color: var(--fl-on-tertiary-container);
+  background: var(--fl-tertiary-container);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.field-help {
+  margin: 4px 0 0;
+  color: var(--fl-on-surface-variant);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.status-pill-muted {
+  color: var(--fl-on-surface-variant);
+  background: var(--fl-surface-container-high);
+}
+.status-pill-warning {
+  color: var(--fl-on-error-container);
+  background: var(--fl-error-container);
+}
+.status-pill-ok {
+  color: var(--fl-on-tertiary-container);
+  background: var(--fl-tertiary-container);
 }
 .profile-card {
   display: grid;
@@ -867,7 +909,8 @@ input[type="range"] {
     z-index: 5;
     inset: auto 0 0;
     width: 100%;
-    height: 68px;
+    height: auto;
+    min-height: 68px;
     flex-direction: row;
     padding: 7px 12px;
     border-top: 1px solid var(--fl-outline-variant);
@@ -898,13 +941,24 @@ input[type="range"] {
   }
   .auth-page {
     grid-template-columns: 1fr;
-    padding: 24px;
+    align-content: start;
+    gap: 20px;
+    padding: 24px 18px;
   }
   .auth-intro {
-    display: none;
+    display: grid;
+    gap: 10px;
+  }
+  .auth-intro h1 {
+    font-size: 28px;
+  }
+  .auth-points {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
   }
   .auth-panel {
-    min-height: calc(100dvh - 48px);
+    min-height: 0;
     background: transparent;
     border: 0;
   }
@@ -1063,10 +1117,12 @@ input[type="range"] {
 .page-dot {
   width: 6px;
   height: 6px;
-  padding: 0;
+  padding: 6px 3px;
   border: 0;
   border-radius: 999px;
   background: var(--fl-outline);
+  background-clip: content-box;
+  box-sizing: content-box;
   cursor: pointer;
   transition:
     width 0.16s ease,
@@ -1207,8 +1263,8 @@ input[type="range"] {
 .search-clear {
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 0;
   border-radius: 999px;
@@ -1305,8 +1361,8 @@ input[type="range"] {
 .site-delete {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 36px;
+  height: 36px;
   padding: 0;
   border: 1px solid var(--fl-outline-variant);
   border-radius: var(--fl-radius-medium);
@@ -2128,7 +2184,7 @@ body {
 .restricted-browsing-settings {
   display: grid;
   gap: 12px;
-  padding: 16px 20px;
+  padding: 6px 0 0;
 }
 .restricted-browsing-settings :is(form, fieldset) {
   display: grid;
@@ -2147,11 +2203,15 @@ body {
   font-weight: 600;
   color: var(--fl-on-surface-variant);
 }
-.restricted-browsing-settings p {
+.restricted-browsing-settings p:not(.inline-error) {
   margin: 0;
   color: var(--fl-on-surface-variant);
   font-size: 13px;
   line-height: 1.55;
+}
+.restricted-browsing-settings p.inline-error {
+  margin: 0;
+  color: var(--fl-on-error-container);
 }
 .restricted-site-options,
 .restricted-settings-actions {
@@ -2244,9 +2304,7 @@ body {
   outline-offset: 3px;
 }
 
-/* Focus is an action-led screen: expose the timer and manual log before the
-   heavier analytics panels. The explicit order also keeps keyboard and
-   screen-reader traversal aligned with the visual hierarchy. */
+/* Focus follows DOM order for keyboard, screen-reader, and visual consistency. */
 .focus-page {
   display: flex;
   flex-direction: column;
@@ -2256,13 +2314,8 @@ body {
   margin-block: 0;
 }
 .focus-page > .page-header { margin-bottom: 4px; }
-.focus-page > .page-header { order: 0; }
-.focus-page > .protection-warning { order: 1; }
-.focus-page > .hero-balance { order: 2; }
-.focus-page > .today-time { order: 2; }
 .today-time {
   padding: 24px;
-  margin-bottom: 18px;
   border: 1px solid var(--fl-outline-variant);
   border-radius: var(--fl-radius-large);
   background: var(--fl-surface-container);
@@ -2282,13 +2335,150 @@ body {
   .today-time { padding: 18px; }
   .time-pair { grid-template-columns: 1fr; gap: 18px; }
 }
-.focus-page > #manual-log { order: 3; }
-.focus-page > .focus-overview { order: 4; }
-.focus-page > .device-summary { order: 5; }
-.focus-page > .stats-row { order: 6; }
-.focus-page > .day-graph-section { order: 7; }
-.focus-page > .content-section:not(.day-graph-section) { order: 8; }
-.focus-page > .scroll-bank-caption { order: 9; }
+.timer-earn-hint {
+  margin: 0;
+  color: var(--fl-on-surface-variant);
+  font-size: 11px;
+  text-align: center;
+}
+.timer-actions {
+  display: flex;
+  gap: 8px;
+}
+.timer-actions > .primary-button {
+  flex: 1;
+}
+.frog-settings-note {
+  margin: 10px 0 0;
+  color: var(--fl-on-surface-variant);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.text-link {
+  padding: 0;
+  margin-top: 2px;
+  border: 0;
+  background: transparent;
+  color: var(--fl-primary);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.text-link:focus-visible {
+  outline: 2px solid var(--fl-primary);
+  outline-offset: 2px;
+}
+.tasks-queue {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--fl-outline-variant);
+  display: grid;
+  gap: 8px;
+}
+.tasks-queue-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--fl-on-surface-variant);
+}
+.tasks-queue-list {
+  display: grid;
+  gap: 6px;
+}
+.tasks-queue-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: var(--fl-radius-small);
+  background: var(--fl-surface-container-low);
+  font-size: 12px;
+}
+.tasks-queue-item span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fl-on-surface);
+}
+.tasks-queue-item small {
+  flex: none;
+  color: var(--fl-on-surface-variant);
+  font-size: 11px;
+}
+.ticktick-panel {
+  display: grid;
+  gap: 14px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--fl-outline-variant);
+}
+.ticktick-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.ticktick-header p {
+  margin: 4px 0 0;
+  color: var(--fl-on-surface-variant);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.ticktick-form {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--fl-outline-variant);
+  border-radius: var(--fl-radius-medium);
+  background: var(--fl-surface-container-low);
+}
+.ticktick-form-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.ticktick-form input {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--fl-outline-variant);
+  border-radius: var(--fl-radius-small);
+  background: var(--fl-surface-container-lowest);
+  color: var(--fl-on-surface);
+  font: inherit;
+  font-size: 13px;
+}
+.ticktick-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 600px) {
+  .ticktick-form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.ticktick-oauth-details {
+  border-top: 1px solid var(--fl-outline-variant);
+  padding-top: 10px;
+}
+.ticktick-oauth-details summary {
+  cursor: pointer;
+  color: var(--fl-on-surface-variant);
+  font-size: 12px;
+  font-weight: 600;
+}
+.ticktick-oauth-details[open] summary {
+  margin-bottom: 10px;
+}
 
 /* Keep the first viewport useful on narrow windows while retaining touch and
    keyboard targets. */

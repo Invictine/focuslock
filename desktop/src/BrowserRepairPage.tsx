@@ -93,7 +93,7 @@ export default function BrowserRepairPage() {
   if (!repair && !loadFailed) return null;
 
   return (
-    <main className="browser-repair-shell" aria-live="polite">
+    <main className="browser-repair-shell">
       <section className="browser-repair-card">
         <header className="browser-repair-drag" onPointerDown={startMoving} title="Drag to move this notice">
           <span>FocusLock</span>
@@ -102,7 +102,7 @@ export default function BrowserRepairPage() {
         {repair ? (
           <>
             <h1>{unsupported ? "Use a supported browser" : "Reconnect FocusLock"}</h1>
-            <p className="browser-repair-copy">
+            <p className="browser-repair-copy" aria-live="polite">
               {unsupported
                 ? `${name} is not supported for website boundaries. Switch to Chrome, Edge, Brave, Vivaldi, Opera, or Arc.`
                 : `Enable FocusLock in this ${name} profile with access to all websites. Incognito access is optional.`}
