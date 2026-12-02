@@ -158,12 +158,13 @@ try {
   checks.push('Synced Strict Mode leaves site access policy intact, preserves zero-credit snoozes, and cached rules enforce offline');
 
   await worker.evaluate(async () => {
-    const state = await ensureState();
-    state.strictMode = false; state.strictEndsAt = 0; state.cloudPrefs = { strictMode: false, strictEndsAt: 0 };
-    state.cloudPolicy = null; state.cloudSites = []; state.permanentSites = [];
-    state.browserFrog = self.FocusLockFeatures.frogState({ enabled: false });
-    state.focusTimer = null; state.snoozes = {};
-    await FocusLockStore.save(state);
+    await featureWrite(state => {
+      state.strictMode = false; state.strictEndsAt = 0; state.cloudPrefs = { strictMode: false, strictEndsAt: 0 };
+      state.cloudPolicy = null; state.cloudSites = []; state.permanentSites = [];
+      state.browserFrog = self.FocusLockFeatures.frogState({ enabled: false });
+      state.focusTimer = null; state.snoozes = {};
+      return state;
+    });
   });
   const frogConfig = await account.evaluate(() => chrome.runtime.sendMessage({ type: 'frogConfigure', enabled: true, requiredMinutes: 1, wakeHour: 0 }));
   assert.equal(frogConfig.ok, true);
@@ -256,6 +257,8 @@ try {
           <div id="masthead"><form action="/results"><input name="search_query" value="rust async"></form></div>
           <ytd-search><div id="contents">
             <ytd-video-renderer><a id="video-title" href="/shorts/dQw4w9WgXcQ">Rust Async Short</a></ytd-video-renderer>
+            <yt-lockup-view-model id="video-lockup"><a href="/watch?v=abcdefghijk"><h3>Modern Lockup Video</h3></a></yt-lockup-view-model>
+            <yt-lockup-view-model id="playlist-lockup"><a href="/playlist?list=PL123"><h3>Mix Playlist</h3></a></yt-lockup-view-model>
             <ytd-shelf-renderer><div>People also watched</div></ytd-shelf-renderer>
           </div></ytd-search>
         </body></html>`,
@@ -278,23 +281,63 @@ try {
         status: 200,
         contentType: 'text/html',
         body: `<!doctype html><html><head><title>Search / X</title></head><body>
+          <header role="banner"><nav><a data-testid="AppTabBar_Home_Link" href="/home">Home</a><a data-testid="AppTabBar_Explore_Link" href="/explore">Explore</a></nav></header>
           <main role="main">
             <div data-testid="primaryColumn">
-              <div data-testid="cellInnerDiv" id="video-cell">
-                <article data-testid="tweet">
-                  <div data-testid="tweetText">Rust memory model walkthrough</div>
-                  <a href="/alice/status/987654321098765432"><time>1h</time></a>
-                  <div data-testid="videoComponent"><video></video></div>
-                </article>
-              </div>
-              <div data-testid="cellInnerDiv" id="text-cell">
-                <article data-testid="tweet">
-                  <div data-testid="tweetText">Hot take without video</div>
-                  <a href="/bob/status/111222333444555666"><time>2h</time></a>
-                </article>
-              </div>
+              <form role="search"><input data-testid="SearchBox_Search_Input" value="rust"></form>
+              <div aria-label="Timeline: Search timeline"><div><div style="height: 2400px;">
+                <div data-testid="cellInnerDiv" id="text-cell" style="position: absolute; transform: translateY(0px);">
+                  <article data-testid="tweet">
+                    <div data-testid="tweetText">Hot take without video</div>
+                    <a href="/bob/status/111222333444555666"><time>2h</time></a>
+                  </article>
+                </div>
+                <div data-testid="cellInnerDiv" id="video-cell" style="position: absolute; transform: translateY(600px);">
+                  <article data-testid="tweet">
+                    <div data-testid="tweetText">Rust memory model walkthrough</div>
+                    <a href="/alice/status/987654321098765432"><time>1h</time></a>
+                    <div data-testid="videoComponent"><video></video></div>
+                  </article>
+                </div>
+                <div data-testid="cellInnerDiv" id="ad-cell" style="position: absolute; transform: translateY(1200px);">
+                  <article data-testid="tweet">
+                    <span>Ad</span>
+                    <div data-testid="tweetText">Promoted video</div>
+                    <a href="/ads/status/555555555555555555"><time>3h</time></a>
+                    <div data-testid="videoComponent"><video></video></div>
+                  </article>
+                </div>
+              </div></div></div>
             </div>
-            <div data-testid="sidebarColumn">Trends</div>
+            <div data-testid="sidebarColumn"><div data-testid="trend">Trending</div></div>
+          </main>
+        </body></html>`,
+      });
+    }
+    if (u.pathname.includes('/status/987654321098765432')) {
+      return route.fulfill({
+        status: 200,
+        contentType: 'text/html',
+        body: `<!doctype html><html><head><title>Post / X</title></head><body>
+          <main role="main">
+            <div data-testid="primaryColumn">
+              <div aria-label="Timeline: Conversation"><div><div>
+                <div data-testid="cellInnerDiv" id="focal-cell" style="position: absolute; transform: translateY(0px);">
+                  <article data-testid="tweet">
+                    <div data-testid="tweetText">Rust memory model walkthrough</div>
+                    <a href="/alice/status/987654321098765432"><time>1h</time></a>
+                    <div data-testid="videoComponent"><video></video></div>
+                  </article>
+                </div>
+                <div data-testid="cellInnerDiv" id="reply-cell" style="position: absolute; transform: translateY(400px);">
+                  <article data-testid="tweet">
+                    <div data-testid="tweetText">Distracting reply thread</div>
+                    <a href="/carol/status/222333444555666777"><time>30m</time></a>
+                  </article>
+                </div>
+              </div></div></div>
+            </div>
+            <div data-testid="sidebarColumn">Who to follow</div>
           </main>
         </body></html>`,
       });
@@ -303,10 +346,17 @@ try {
       status: 200,
       contentType: 'text/html',
       body: `<!doctype html><html><head><title>Home / X</title></head><body>
+        <header role="banner"><nav><a data-testid="AppTabBar_Home_Link" href="/home">Home</a><a data-testid="AppTabBar_Explore_Link" href="/explore">Explore</a></nav></header>
         <main role="main">
-          <div data-testid="primaryColumn"><div aria-label="Timeline: Your Home Timeline"><div>Timeline post</div></div></div>
-          <div data-testid="sidebarColumn">What is happening</div>
+          <div data-testid="primaryColumn"><div id="home-timeline" aria-label="Timeline: Your Home Timeline"><div>Timeline post</div></div></div>
+          <div data-testid="sidebarColumn">
+            <div id="search-wrap"><form role="search"><input data-testid="SearchBox_Search_Input" placeholder="Search"></form></div>
+            <div data-testid="trend">What is happening</div>
+            <div data-testid="UserCell">Who to follow</div>
+          </div>
         </main>
+        <div data-testid="DMDrawer">Messages</div>
+        <div data-testid="GrokDrawer">Grok</div>
       </body></html>`,
     });
   });
@@ -314,25 +364,27 @@ try {
   const ytPage = await context.newPage();
   ytPage.on('pageerror', error => errors.push(error.message));
   await ytPage.goto('https://www.youtube.com/');
-  await ytPage.locator('#focuslock-restricted-panel').waitFor({ state: 'visible' });
+  await ytPage.waitForFunction(() => document.documentElement.getAttribute('data-focuslock-restricted') === 'youtube');
+  await ytPage.waitForFunction(() => document.querySelectorAll('ytd-browse').length === 0);
   assert.equal(new URL(ytPage.url()).hostname, 'www.youtube.com');
-  assert.equal(await ytPage.locator('html').getAttribute('data-focuslock-restricted'), 'youtube');
-  assert.equal(await ytPage.locator('ytd-browse').isHidden(), true, 'YouTube home feed stays hidden');
+  assert.equal(await ytPage.locator('#focuslock-restricted-panel, #focuslock-x-bar, #focuslock-ai-bar, #focuslock-ai-player-gate').count(), 0,
+    'No FocusLock overlays are injected on YouTube');
+  assert.equal(await ytPage.locator('html').getAttribute('data-focuslock-pending'), null, 'No full-screen pending veil');
   assert.equal(await ytPage.locator('input[name="search_query"]').first().isVisible(), true, 'YouTube search input remains usable');
 
   await ytPage.goto('https://www.youtube.com/results?search_query=rust+async');
   await ytPage.waitForFunction(() => document.documentElement.getAttribute('data-focuslock-route') === 'search');
+  await ytPage.waitForFunction(() => document.querySelectorAll('ytd-shelf-renderer, #playlist-lockup').length === 0);
   assert.equal(await ytPage.locator('#video-title').getAttribute('href'), '/watch?v=dQw4w9WgXcQ', 'Shorts search links rewrite to /watch');
-  assert.equal(await ytPage.locator('ytd-shelf-renderer').isHidden(), true, 'Non-video search shelves are hidden');
+  assert.equal(await ytPage.locator('#video-lockup').isVisible(), true, 'Modern video lockup results remain visible');
 
   await ytPage.goto('https://www.youtube.com/shorts/dQw4w9WgXcQ');
   await ytPage.waitForURL('https://www.youtube.com/watch?v=dQw4w9WgXcQ', { timeout: 10000 });
   await ytPage.waitForFunction(() => document.documentElement.getAttribute('data-focuslock-route') === 'watch');
+  await ytPage.waitForFunction(() => document.querySelectorAll('#secondary, #comments').length === 0);
   assert.equal(await ytPage.locator('#movie_player').isVisible(), true, 'Watch video player remains visible');
-  assert.equal(await ytPage.locator('#secondary').isHidden(), true, 'Watch recommendations sidebar is hidden');
-  assert.equal(await ytPage.locator('#comments').isHidden(), true, 'Watch comments section is hidden');
 
-  // Positive earned balance lifts restricted mode cleanly without blocking.
+  // Positive earned balance lifts restricted mode cleanly and restores removed DOM on reload.
   await worker.evaluate(async () => {
     await FocusLockStore.update(state => {
       state.cloudPolicy.state.creditBalanceSeconds = 120;
@@ -364,20 +416,51 @@ try {
   const xPage = await context.newPage();
   xPage.on('pageerror', error => errors.push(error.message));
   await xPage.goto('https://x.com/home');
-  await xPage.locator('#focuslock-restricted-panel').waitFor({ state: 'visible' });
-  await xPage.locator('#focuslock-x-bar').waitFor({ state: 'visible' });
+  await xPage.waitForFunction(() => document.documentElement.getAttribute('data-focuslock-restricted') === 'x');
+  await xPage.waitForFunction(() => document.querySelectorAll('#home-timeline, [data-testid="trend"], [data-testid="UserCell"], [data-testid="DMDrawer"], [data-testid="GrokDrawer"], [data-testid="AppTabBar_Home_Link"]').length === 0);
   assert.equal(new URL(xPage.url()).hostname, 'x.com');
-  assert.equal(await xPage.locator('[data-testid="sidebarColumn"]').isHidden(), true, 'X sidebar is hidden on home');
+  assert.equal(await xPage.locator('#focuslock-restricted-panel, #focuslock-x-bar, #focuslock-ai-bar, #focuslock-ai-player-gate').count(), 0,
+    'No FocusLock overlays are injected on X');
+  assert.equal(await xPage.locator('[data-testid="SearchBox_Search_Input"]').isVisible(), true, 'X native search input remains usable on home');
+
+  // Simulate React unmounting a FocusLock-removed timeline element during SPA navigation:
+  // dom-guard-main.js must absorb the stale removeChild without throwing NotFoundError.
+  await xPage.evaluate(() => {
+    const primary = document.querySelector('[data-testid="primaryColumn"]');
+    const detachedTimeline = document.createElement('div');
+    detachedTimeline.setAttribute('data-focuslock-removed', '1');
+    primary.removeChild(detachedTimeline);
+    history.pushState({}, '', '/search?q=rust');
+  });
+  await xPage.waitForFunction(() => document.documentElement.getAttribute('data-focuslock-route') === 'search');
 
   await xPage.goto('https://x.com/search?q=rust');
   await xPage.waitForFunction(() => document.documentElement.getAttribute('data-focuslock-route') === 'search');
+  await xPage.waitForFunction(() => document.querySelectorAll('#text-cell, #ad-cell, [data-testid="sidebarColumn"]').length === 0);
   assert.equal(await xPage.locator('#video-cell').isVisible(), true, 'X video post remains visible in search');
-  assert.equal(await xPage.locator('#text-cell').isHidden(), true, 'X non-video post is hidden in search');
+  assert.equal(await xPage.locator('#video-cell').evaluate((el) => getComputedStyle(el).position), 'relative',
+    'X virtualized search layout collapses gaps without blank voids');
+
+  await xPage.goto('https://x.com/alice/status/987654321098765432/video/1');
+  await xPage.waitForFunction(() => document.documentElement.getAttribute('data-focuslock-route') === 'status');
+  await xPage.waitForFunction(() => document.querySelectorAll('#reply-cell').length === 0);
+  assert.equal(await xPage.locator('#focal-cell').isVisible(), true, 'X status media view keeps focal video post and removes replies');
+
+  // Live unlock (earned balance restored while tab is open) automatically restores removed DOM.
+  await worker.evaluate(async () => {
+    await featureWrite(state => {
+      state.cloudPolicy.state.creditBalanceSeconds = 120;
+      return state;
+    });
+    await recheckWebsites();
+  });
+  await xPage.waitForFunction(() => document.querySelectorAll('#reply-cell').length === 1 && !document.documentElement.hasAttribute('data-focuslock-restricted'));
+
   await ytPage.close();
   await xPage.close();
   await context.unroute('https://www.youtube.com/**');
   await context.unroute('https://x.com/**');
-  checks.push('Zero-credit YouTube and X load in restricted search-and-video mode while unlocking with credit and keeping Permalock hard-blocked');
+  checks.push('Zero-credit YouTube and X remove distracting DOM elements cleanly without overlays while keeping native search/video and Permalock hard-blocked');
 
   assert.deepEqual(errors, [], 'Popup and account page have no uncaught runtime errors');
   const report = { realExtension: true, signedIn: false, checks, pageErrors: errors,

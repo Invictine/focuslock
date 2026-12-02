@@ -1,10 +1,6 @@
-/* FocusLock restricted-site presentation & anti-flash rules. Scoped to
-   html[data-focuslock-*] attributes so unrelated websites are untouched. */
-
-html[data-focuslock-pending="1"] {
-  visibility: hidden !important;
-  background: #0f0f0f !important;
-}
+/* FocusLock uBlock-style cosmetic hiding rules for restricted YouTube & X.
+   Paired with active DOM element removal in site-restrictor.js so elements
+   do not flash before removal and no overlays are injected over the page. */
 
 /* ---------- YouTube restricted mode ---------- */
 html[data-focuslock-restricted="youtube"] :is(
@@ -71,7 +67,6 @@ html[data-focuslock-restricted="youtube"][data-focuslock-route="search"] :is(
   ytd-playlist-renderer,
   ytd-radio-renderer,
   ytd-movie-renderer,
-  yt-lockup-view-model,
   ytd-clarification-renderer,
   ytd-info-panel-container-renderer,
   ytd-secondary-search-container-renderer
@@ -96,7 +91,8 @@ html[data-focuslock-restricted="youtube"][data-focuslock-route="watch"] ytd-watc
 /* AI topic tracking layer on YouTube */
 html[data-focuslock-restricted="youtube"][data-focuslock-ai="on"][data-focuslock-route="search"] :is(
   ytd-video-renderer,
-  ytm-video-with-context-renderer
+  ytm-video-with-context-renderer,
+  yt-lockup-view-model
 ):not([data-focuslock-ai-item="allowed"]) {
   display: none !important;
 }
@@ -107,25 +103,60 @@ html[data-focuslock-restricted="youtube"][data-focuslock-ai="on"][data-focuslock
   .html5-video-player,
   video
 ) {
-  visibility: hidden !important;
-  pointer-events: none !important;
+  display: none !important;
 }
 
 /* ---------- X restricted mode ---------- */
 html[data-focuslock-restricted="x"]:not([data-focuslock-route="auth"]) :is(
-  header[role="banner"],
-  [data-testid="sidebarColumn"],
   [data-testid="DMDrawer"],
   [data-testid="GrokDrawer"],
   [data-testid="BottomBar"],
   [data-testid="UserCell"],
   [data-testid="trend"],
-  [data-testid="inline_reply_offscreen"]
+  [data-testid="inline_reply_offscreen"],
+  [data-testid="placementTracking"],
+  [data-testid="inlinePrompt"],
+  aside[aria-label*="Subscribe" i],
+  nav[aria-label="Footer"],
+  [aria-label="Timeline: Trending now"],
+  [aria-label="Who to follow"],
+  header[role="banner"] nav > a:not([href="/explore"]):not([href="/search"]):not([data-testid="AppTabBar_Explore_Link"]),
+  header[role="banner"] [data-testid="AppTabBar_Home_Link"],
+  header[role="banner"] [data-testid="AppTabBar_Notifications_Link"],
+  header[role="banner"] [data-testid="AppTabBar_DirectMessage_Link"],
+  header[role="banner"] [data-testid="AppTabBar_Profile_Link"],
+  header[role="banner"] [data-testid="SideNav_NewTweet_Button"],
+  header[role="banner"] [data-testid="SideNav_AccountSwitcher_Button"],
+  header[role="banner"] a[href="/i/grok"],
+  header[role="banner"] button[aria-label*="Grok" i]
 ) {
   display: none !important;
 }
 
-html[data-focuslock-restricted="x"][data-focuslock-route="home-or-feed"] [data-testid="primaryColumn"] {
+html[data-focuslock-restricted="x"][data-focuslock-route="home-or-feed"] :is(
+  [data-testid="primaryColumn"] [aria-label^="Timeline:"],
+  [data-testid="primaryColumn"] [role="tablist"],
+  [data-testid="primaryColumn"] [data-testid="tweetTextarea_0"],
+  [data-testid="primaryColumn"]:not(:has(form[role="search"])),
+  [data-testid="sidebarColumn"]:not(:has(form[role="search"]))
+) {
+  display: none !important;
+}
+
+html[data-focuslock-restricted="x"][data-focuslock-route="home-or-feed"] main[role="main"]:has([data-testid="primaryColumn"]:has(form[role="search"])) [data-testid="sidebarColumn"] {
+  display: none !important;
+}
+
+html[data-focuslock-restricted="x"][data-focuslock-route="home-or-feed"] [data-testid="primaryColumn"]:has(form[role="search"]),
+html[data-focuslock-restricted="x"][data-focuslock-route="home-or-feed"] [data-testid="sidebarColumn"]:has(form[role="search"]) {
+  max-width: 640px !important;
+  width: 100% !important;
+  margin: 48px auto 0 !important;
+  border: none !important;
+}
+
+html[data-focuslock-restricted="x"][data-focuslock-route="search"] [data-testid="sidebarColumn"],
+html[data-focuslock-restricted="x"][data-focuslock-route="status"] [data-testid="sidebarColumn"] {
   display: none !important;
 }
 
@@ -137,13 +168,38 @@ html[data-focuslock-restricted="x"][data-focuslock-route="status"] [data-testid=
 }
 
 html[data-focuslock-restricted="x"][data-focuslock-route="search"] main[role="main"],
-html[data-focuslock-restricted="x"][data-focuslock-route="status"] main[role="main"] {
+html[data-focuslock-restricted="x"][data-focuslock-route="status"] main[role="main"],
+html[data-focuslock-restricted="x"][data-focuslock-route="home-or-feed"] main[role="main"] {
   align-items: center !important;
 }
 
-html[data-focuslock-restricted="x"][data-focuslock-route="search"] article[data-testid="tweet"]:not([data-focuslock-x-video="1"]),
-html[data-focuslock-restricted="x"][data-focuslock-route="search"] [data-focuslock-hidden="1"],
-html[data-focuslock-restricted="x"][data-focuslock-route="status"] [data-focuslock-hidden="1"] {
+/* Collapse X's virtualized list spacer so removed tweets leave no blank gaps. */
+html[data-focuslock-restricted="x"]:is([data-focuslock-route="search"], [data-focuslock-route="status"]) [data-testid="primaryColumn"] [aria-label^="Timeline:"] > div > div {
+  display: flex !important;
+  flex-direction: column !important;
+  height: auto !important;
+  min-height: 0 !important;
+}
+
+html[data-focuslock-restricted="x"]:is([data-focuslock-route="search"], [data-focuslock-route="status"]) [data-testid="primaryColumn"] [data-testid="cellInnerDiv"] {
+  position: relative !important;
+  transform: none !important;
+  top: auto !important;
+}
+
+html[data-focuslock-restricted="x"][data-focuslock-route="search"] :is(
+  [data-testid="primaryColumn"] [role="tablist"] a[href*="f=user"],
+  [data-testid="primaryColumn"] [role="tablist"] a[href*="f=list"],
+  article[data-testid="tweet"]:not([data-focuslock-x-video="1"]),
+  [data-focuslock-hidden="1"]
+) {
+  display: none !important;
+}
+
+html[data-focuslock-restricted="x"][data-focuslock-route="status"] :is(
+  [data-testid="primaryColumn"] [data-testid="cellInnerDiv"]:not([data-focuslock-x-focal-cell="1"]),
+  [data-focuslock-hidden="1"]
+) {
   display: none !important;
 }
 
@@ -156,139 +212,5 @@ html[data-focuslock-restricted="x"][data-focuslock-ai="on"][data-focuslock-route
   [data-testid="videoComponent"],
   video
 ) {
-  visibility: hidden !important;
-  pointer-events: none !important;
-}
-
-/* ---------- FocusLock injected overlays & bars ---------- */
-#focuslock-restricted-panel,
-#focuslock-x-bar,
-#focuslock-ai-bar,
-#focuslock-ai-player-gate {
-  font-family: "Segoe UI", Roboto, system-ui, -apple-system, sans-serif;
-  color: #eee9e7;
-  box-sizing: border-box;
-}
-
-#focuslock-restricted-panel {
-  position: relative;
-  z-index: 2147482000;
-  width: min(680px, calc(100vw - 32px));
-  margin: 92px auto 24px;
-  padding: 24px;
-  border-radius: 16px;
-  background: #141416;
-  border: 1px solid #353235;
-}
-
-#focuslock-x-bar {
-  position: sticky;
-  top: 0;
-  z-index: 2147483000;
-  width: 100%;
-  padding: 12px 16px;
-  background: #111113;
-  border-bottom: 1px solid #353235;
-}
-
-.focuslock-bar-inner {
-  width: min(720px, 100%);
-  margin: 0 auto;
-  display: grid;
-  gap: 10px;
-}
-
-.focuslock-eyebrow {
-  color: #dfbdb6;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.focuslock-title {
-  margin: 0;
-  font-size: 20px;
-  line-height: 1.3;
-  font-weight: 700;
-}
-
-.focuslock-copy {
-  margin: 0;
-  color: #bbb4b1;
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.focuslock-search-form {
-  display: flex;
-  gap: 8px;
-  width: 100%;
-}
-
-.focuslock-search-input {
-  flex: 1;
-  min-width: 0;
-  min-height: 40px;
-  padding: 8px 12px;
-  border-radius: 10px;
-  border: 1px solid #514a4c;
-  background: #09090b;
-  color: #eee9e7;
-  font: inherit;
-  font-size: 14px;
-}
-
-.focuslock-button {
-  min-height: 40px;
-  padding: 8px 14px;
-  border-radius: 10px;
-  border: 1px solid #dfbdb6;
-  background: #dfbdb6;
-  color: #30201d;
-  font: inherit;
-  font-size: 13px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.focuslock-button.secondary {
-  border-color: #514a4c;
-  background: #232326;
-  color: #eee9e7;
-}
-
-.focuslock-button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-#focuslock-ai-bar {
-  width: min(720px, calc(100% - 24px));
-  margin: 12px auto;
-  padding: 12px 16px;
-  border-radius: 12px;
-  background: #1b1a1d;
-  border: 1px solid #353235;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: 13px;
-}
-
-#focuslock-ai-player-gate {
-  width: min(960px, calc(100% - 24px));
-  margin: 16px auto;
-  padding: 20px;
-  border-radius: 14px;
-  background: #1b1a1d;
-  border: 1px solid #353235;
-  display: grid;
-  gap: 10px;
-}
-
-.focuslock-error {
-  color: #f2b2ad;
+  display: none !important;
 }

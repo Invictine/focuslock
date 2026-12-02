@@ -1,5 +1,5 @@
-/* In-page DOM, route, and optional AI-topic enforcement for YouTube & X.
-   Runs in Chrome's isolated content-script world alongside restricted.css. */
+/* In-page uBlock-style DOM removal and route enforcement for YouTube & X.
+   Removes distracting elements directly from the DOM without injecting overlays. */
 (function (root) {
   'use strict';
 
@@ -8,15 +8,15 @@
   const AI_BATCH_SIZE = 4;
 
   const state = {
-    pendingTimer: null,
     active: false,
+    applying: false,
     site: '',
     aiTracking: false,
     aiRevision: '',
     aiError: '',
     lastUrl: '',
+    removedCount: 0,
     observer: null,
-    intersectionObserver: null,
     urlPollTimer: null,
     videoGuardHooked: new WeakSet(),
     searchSessionKey: '',
@@ -27,7 +27,6 @@
     searchError: '',
     searchTotalChecked: 0,
     userScrolled: false,
-    watchReviewedKey: '',
     watchDecisions: new Map(), // `${revision}:${site}:${id}` -> boolean
     watchInFlightKey: '',
     onRouteChange: null,
@@ -42,22 +41,6 @@
     return Restricted.routeForUrl(location.href);
   }
 
-  function beginPending(url) {
-    const route = Restricted?.routeForUrl?.(url);
-    if (!route || !route.site || route.kind === 'auth') return;
-    const el = docEl();
-    if (!el) return;
-    el.setAttribute('data-focuslock-pending', '1');
-    clearTimeout(state.pendingTimer);
-    state.pendingTimer = setTimeout(() => endPending(), 1500);
-  }
-
-  function endPending() {
-    clearTimeout(state.pendingTimer);
-    state.pendingTimer = null;
-    docEl()?.removeAttribute('data-focuslock-pending');
-  }
-
   function setHtmlAttr(name, value) {
     const el = docEl();
     if (!el) return;
@@ -67,6 +50,34 @@
       const next = String(value);
       if (el.getAttribute(name) !== next) el.setAttribute(name, next);
     }
+  }
+
+  function removeDomElement(el) {
+    if (!el || !el.isConnected) return false;
+    const tag = el.tagName;
+    if (tag === 'HTML' || tag === 'BODY' || tag === 'HEAD' || tag === 'MAIN') return false;
+    try {
+      el.setAttribute('data-focuslock-removed', '1');
+      el.remove();
+      state.removedCount += 1;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function removeMatching(selector, rootNode = document) {
+    let count = 0;
+    let nodes;
+    try {
+      nodes = rootNode.querySelectorAll(selector);
+    } catch (_) {
+      return 0;
+    }
+    for (const node of nodes) {
+      if (removeDomElement(node)) count += 1;
+    }
+    return count;
   }
 
   function pauseAndMuteVideo(video) {
@@ -94,12 +105,6 @@
     stopStrayVideos('');
   }
 
-  function clearChildren(selector) {
-    for (const node of document.querySelectorAll(selector)) {
-      if (node.firstChild) node.replaceChildren();
-    }
-  }
-
   function sendReview(site, candidates) {
     return new Promise((resolve) => {
       try {
@@ -119,215 +124,6 @@
     });
   }
 
-  function removeElement(id) {
-    document.getElementById(id)?.remove();
-  }
-
-  function cleanSearchInput(query) {
-    return String(query || '').trim().slice(0, 300);
-  }
-
-  function submitRestrictedSearch(site, rawQuery) {
-    const q = cleanSearchInput(rawQuery);
-    if (!q) return;
-    if (site === 'youtube') {
-      const ytId = Restricted.youtubeIdFromHref(q);
-      if (ytId) {
-        location.assign(`${location.origin}/watch?v=${ytId}`);
-        return;
-      }
-      location.assign(`${location.origin}/results?search_query=${encodeURIComponent(q)}`);
-      return;
-    }
-    if (site === 'x') {
-      const xId = Restricted.xIdFromHref(q);
-      if (xId) {
-        location.assign(`${location.origin}/i/status/${xId}`);
-        return;
-      }
-      const hasVideoFilter = /\b(filter|has):videos\b/i.test(q);
-      const effective = hasVideoFilter ? q : `${q} filter:videos`;
-      location.assign(`${location.origin}/search?q=${encodeURIComponent(effective)}&src=typed_query`);
-    }
-  }
-
-  function buildSearchForm(site, initialValue, placeholder) {
-    const form = document.createElement('form');
-    form.className = 'focuslock-search-form';
-    const input = document.createElement('input');
-    input.className = 'focuslock-search-input';
-    input.type = 'search';
-    input.maxLength = 300;
-    input.autocomplete = 'off';
-    input.placeholder = placeholder;
-    input.setAttribute('aria-label', placeholder);
-    input.value = initialValue || '';
-    const button = document.createElement('button');
-    button.className = 'focuslock-button';
-    button.type = 'submit';
-    button.textContent = 'Search';
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      submitRestrictedSearch(site, input.value);
-    });
-    form.append(input, button);
-    return { form, input };
-  }
-
-  function ensureHomePanel(site) {
-    if (!document.body) return;
-    let panel = document.getElementById('focuslock-restricted-panel');
-    const needsSite = site === 'youtube' ? 'youtube' : 'x';
-    if (panel && panel.dataset.site === needsSite) return;
-    panel?.remove();
-    panel = document.createElement('section');
-    panel.id = 'focuslock-restricted-panel';
-    panel.dataset.site = needsSite;
-    const inner = document.createElement('div');
-    inner.className = 'focuslock-bar-inner';
-    const eyebrow = document.createElement('div');
-    eyebrow.className = 'focuslock-eyebrow';
-    eyebrow.textContent = `FocusLock · Restricted ${site === 'youtube' ? 'YouTube' : 'X'}`;
-    const title = document.createElement('h2');
-    title.className = 'focuslock-title';
-    title.textContent = 'Search or open a video link';
-    const copy = document.createElement('p');
-    copy.className = 'focuslock-copy';
-    copy.textContent = site === 'youtube'
-      ? 'Homepage, feeds, Shorts, comments, and recommendations are disabled while YouTube is blocked in FocusLock.'
-      : 'Home timeline, trends, replies, and sidebar feeds are disabled while X is blocked in FocusLock.';
-    const { form } = buildSearchForm(
-      site,
-      '',
-      site === 'youtube' ? 'Search YouTube or paste a video URL' : 'Search X videos or paste a post URL',
-    );
-    inner.append(eyebrow, title, copy, form);
-    panel.append(inner);
-    document.body.prepend(panel);
-  }
-
-  function ensureXBar(route) {
-    if (!document.body || route.kind === 'auth') {
-      removeElement('focuslock-x-bar');
-      return;
-    }
-    let bar = document.getElementById('focuslock-x-bar');
-    const queryValue = route.kind === 'search' ? route.query.replace(/\s*\bfilter:videos\b/gi, '').trim() : '';
-    if (!bar) {
-      bar = document.createElement('header');
-      bar.id = 'focuslock-x-bar';
-      const inner = document.createElement('div');
-      inner.className = 'focuslock-bar-inner';
-      const top = document.createElement('div');
-      top.style.display = 'flex';
-      top.style.justifyContent = 'space-between';
-      top.style.alignItems = 'center';
-      top.style.gap = '10px';
-      const eyebrow = document.createElement('span');
-      eyebrow.className = 'focuslock-eyebrow';
-      eyebrow.id = 'focuslock-x-badge';
-      top.append(eyebrow);
-      const { form, input } = buildSearchForm('x', queryValue, 'Search X videos or paste a post URL');
-      input.id = 'focuslock-x-search-input';
-      inner.append(top, form);
-      bar.append(inner);
-      document.body.prepend(bar);
-    }
-    const badge = document.getElementById('focuslock-x-badge');
-    const badgeText = state.aiTracking
-      ? 'FocusLock · X Search & Video + AI Topic Filter'
-      : 'FocusLock · X Search & Video Only';
-    if (badge && badge.textContent !== badgeText) {
-      badge.textContent = badgeText;
-    }
-    const input = document.getElementById('focuslock-x-search-input');
-    if (input && document.activeElement !== input && route.kind === 'search' && !input.dataset.dirty) {
-      input.value = queryValue;
-    }
-  }
-
-  function ensureAiBar(mountParent, beforeNode) {
-    if (!mountParent) return null;
-    let bar = document.getElementById('focuslock-ai-bar');
-    if (!bar) {
-      bar = document.createElement('div');
-      bar.id = 'focuslock-ai-bar';
-      bar.setAttribute('role', 'status');
-      bar.setAttribute('aria-live', 'polite');
-      const text = document.createElement('span');
-      text.id = 'focuslock-ai-bar-text';
-      const btn = document.createElement('button');
-      btn.id = 'focuslock-ai-more';
-      btn.type = 'button';
-      btn.className = 'focuslock-button secondary';
-      btn.textContent = 'Check 4 more';
-      btn.hidden = true;
-      btn.addEventListener('click', () => void triggerNextAiBatch(true));
-      bar.append(text, btn);
-      if (beforeNode && beforeNode.parentElement === mountParent) {
-        mountParent.insertBefore(bar, beforeNode);
-      } else {
-        mountParent.prepend(bar);
-      }
-    }
-    return bar;
-  }
-
-  function updateAiBar(text, { error = false, showMore = false, busy = false } = {}) {
-    const label = document.getElementById('focuslock-ai-bar-text');
-    const btn = document.getElementById('focuslock-ai-more');
-    const nextClass = error ? 'focuslock-error' : '';
-    if (label) {
-      if (label.textContent !== text) label.textContent = text;
-      if (label.className !== nextClass) label.className = nextClass;
-    }
-    if (btn) {
-      if (btn.hidden !== !showMore) btn.hidden = !showMore;
-      if (btn.disabled !== busy) btn.disabled = busy;
-    }
-  }
-
-  function ensurePlayerGate(mountParent, beforeNode) {
-    if (!mountParent) return null;
-    let gate = document.getElementById('focuslock-ai-player-gate');
-    if (!gate) {
-      gate = document.createElement('section');
-      gate.id = 'focuslock-ai-player-gate';
-      gate.setAttribute('role', 'status');
-      gate.setAttribute('aria-live', 'polite');
-      const eyebrow = document.createElement('div');
-      eyebrow.className = 'focuslock-eyebrow';
-      eyebrow.textContent = 'FocusLock · AI topic tracking';
-      const msg = document.createElement('p');
-      msg.className = 'focuslock-copy';
-      msg.id = 'focuslock-ai-player-msg';
-      const action = document.createElement('button');
-      action.type = 'button';
-      action.className = 'focuslock-button secondary';
-      action.textContent = 'Back to search';
-      action.addEventListener('click', () => {
-        if (state.site === 'youtube') location.assign(`${location.origin}/`);
-        else location.assign(`${location.origin}/home`);
-      });
-      gate.append(eyebrow, msg, action);
-      if (beforeNode && beforeNode.parentElement === mountParent) {
-        mountParent.insertBefore(gate, beforeNode);
-      } else {
-        mountParent.prepend(gate);
-      }
-    }
-    return gate;
-  }
-
-  function setPlayerGateMessage(message, error = false) {
-    const msg = document.getElementById('focuslock-ai-player-msg');
-    const nextClass = error ? 'focuslock-copy focuslock-error' : 'focuslock-copy';
-    if (msg) {
-      if (msg.textContent !== message) msg.textContent = message;
-      if (msg.className !== nextClass) msg.className = nextClass;
-    }
-  }
-
   function hookVideoGate(video) {
     if (!video || state.videoGuardHooked.has(video)) return;
     state.videoGuardHooked.add(video);
@@ -341,22 +137,30 @@
     guard();
   }
 
+  function isYoutubeVideoLockup(lockup) {
+    if (!lockup) return false;
+    return Boolean(lockup.querySelector('a[href*="/watch?v="], a[href*="/shorts/"]'))
+      && !lockup.querySelector('a[href*="/playlist?list="]');
+  }
+
+  function rewriteShortsLinks(container) {
+    for (const a of container.querySelectorAll('a[href*="/shorts/"]')) {
+      const sid = Restricted.youtubeIdFromHref(a.getAttribute('href'), location.origin);
+      if (sid) a.setAttribute('href', `/watch?v=${sid}`);
+    }
+  }
+
   function extractYoutubeSearchCandidates() {
     const items = [];
     const seen = new Set();
-    for (const card of document.querySelectorAll('ytd-video-renderer, ytm-video-with-context-renderer')) {
+    for (const card of document.querySelectorAll('ytd-video-renderer, ytm-video-with-context-renderer, yt-lockup-view-model')) {
+      if (card.tagName === 'YT-LOCKUP-VIEW-MODEL' && !isYoutubeVideoLockup(card)) continue;
       const link = card.querySelector('a#video-title, a[href*="/watch?v="], a[href*="/shorts/"]');
       const href = link?.getAttribute('href') || '';
       const id = Restricted.youtubeIdFromHref(href, location.origin);
       if (!id || seen.has(id)) continue;
-      // Rewrite Shorts result links to standard watch URLs so Shorts never open in swipe feed.
-      if (href.includes('/shorts/')) {
-        for (const a of card.querySelectorAll('a[href*="/shorts/"]')) {
-          const sid = Restricted.youtubeIdFromHref(a.getAttribute('href'), location.origin);
-          if (sid) a.setAttribute('href', `/watch?v=${sid}`);
-        }
-      }
-      const title = (card.querySelector('#video-title')?.textContent || link?.textContent || '').trim();
+      if (href.includes('/shorts/')) rewriteShortsLinks(card);
+      const title = (card.querySelector('#video-title, h3')?.textContent || link?.textContent || '').trim();
       if (!title) continue;
       const channel = card.querySelector('#channel-name, ytd-channel-name')?.textContent?.trim() || '';
       const snippet = card.querySelector('.metadata-snippet-text, #description-text')?.textContent?.trim() || '';
@@ -394,7 +198,8 @@
         item.node.setAttribute('data-focuslock-ai-item', 'allowed');
       } else if (state.searchRejectedIds.has(item.id)) {
         item.node.setAttribute('data-focuslock-ai-item', 'rejected');
-        item.node.closest('[data-testid="cellInnerDiv"]')?.setAttribute('data-focuslock-hidden', '1');
+        const cell = item.node.closest('[data-testid="cellInnerDiv"]');
+        removeDomElement(cell || item.node);
       } else {
         item.node.setAttribute('data-focuslock-ai-item', 'pending');
       }
@@ -410,26 +215,13 @@
     const route = currentRoute();
     if (route.kind !== 'search') return;
     if (state.searchTotalChecked >= MAX_AI_REVIEWED) {
-      const items = currentSearchCandidates(state.site);
-      updateAiBar(
-        `AI topic tracking: ${state.searchAllowedIds.size} of ${state.searchTotalChecked} checked videos matched your topics (limit ${MAX_AI_REVIEWED}).`,
-        { showMore: false },
-      );
-      applyAiItemsState(items);
+      applyAiItemsState(currentSearchCandidates(state.site));
       return;
     }
     const items = currentSearchCandidates(state.site);
     applyAiItemsState(items);
     const unreviewed = items.filter((item) => !state.searchReviewedIds.has(item.id));
-    if (!unreviewed.length) {
-      if (state.searchTotalChecked > 0) {
-        updateAiBar(
-          `AI topic tracking: ${state.searchAllowedIds.size} of ${state.searchTotalChecked} checked videos matched your topics.`,
-          { showMore: false },
-        );
-      }
-      return;
-    }
+    if (!unreviewed.length) return;
     if (!force && state.searchTotalChecked > 0 && !state.userScrolled) return;
     state.userScrolled = false;
     const remainingBudget = MAX_AI_REVIEWED - state.searchTotalChecked;
@@ -438,14 +230,12 @@
 
     const sessionKey = state.searchSessionKey;
     state.searchInFlight = true;
-    updateAiBar(`AI topic tracking: checking ${batch.length} video${batch.length === 1 ? '' : 's'} against your topics…`, { busy: true });
     const response = await sendReview(state.site, batch.map(({ id, title, description }) => ({ id, title, description })));
     state.searchInFlight = false;
     if (!state.active || state.searchSessionKey !== sessionKey) return;
 
     if (!response?.ok || !response.decisions || response.revision !== state.aiRevision) {
       state.searchError = response?.error || 'AI topic review is unavailable.';
-      updateAiBar(`${state.searchError} Unchecked videos stay hidden.`, { error: true, showMore: true });
       return;
     }
     state.searchError = '';
@@ -457,13 +247,7 @@
       else state.searchRejectedIds.add(item.id);
       state.watchDecisions.set(`${state.aiRevision}:${state.site}:${item.id}`, allowed);
     }
-    const latestItems = currentSearchCandidates(state.site);
-    applyAiItemsState(latestItems);
-    const moreRemaining = latestItems.some((item) => !state.searchReviewedIds.has(item.id)) && state.searchTotalChecked < MAX_AI_REVIEWED;
-    updateAiBar(
-      `AI topic tracking: ${state.searchAllowedIds.size} of ${state.searchTotalChecked} checked videos matched your topics.${moreRemaining ? ' Scroll or click for 4 more.' : ''}`,
-      { showMore: moreRemaining },
-    );
+    applyAiItemsState(currentSearchCandidates(state.site));
   }
 
   function resetSearchSession(url) {
@@ -506,31 +290,26 @@
     return null;
   }
 
+  function removeRejectedWatchPlayer(site) {
+    stopMedia();
+    if (site === 'youtube') {
+      removeMatching('#movie_player, ytd-player, .html5-video-player');
+    } else if (site === 'x') {
+      removeMatching('[data-testid="videoPlayer"], [data-testid="videoComponent"], video');
+    }
+  }
+
   async function enforceWatchAiGate(site, route) {
     const key = `${state.aiRevision}:${site}:${route.id}`;
     if (state.watchDecisions.has(key)) {
       const allowed = state.watchDecisions.get(key) === true;
       setHtmlAttr('data-focuslock-video-gate', allowed ? 'approved' : 'rejected');
-      if (allowed) {
-        removeElement('focuslock-ai-player-gate');
-      } else {
-        const mount = site === 'youtube'
-          ? (document.querySelector('ytd-watch-flexy #primary') || document.body)
-          : (document.querySelector('[data-testid="primaryColumn"]') || document.body);
-        ensurePlayerGate(mount, mount?.firstChild || null);
-        setPlayerGateMessage('Blocked by AI topic tracking: this video does not match your allowed topics.', true);
-        stopMedia();
-      }
+      if (!allowed) removeRejectedWatchPlayer(site);
       return;
     }
 
     setHtmlAttr('data-focuslock-video-gate', 'pending');
     for (const v of document.querySelectorAll('video')) hookVideoGate(v);
-    const mount = site === 'youtube'
-      ? (document.querySelector('ytd-watch-flexy #primary') || document.body)
-      : (document.querySelector('[data-testid="primaryColumn"]') || document.body);
-    ensurePlayerGate(mount, mount?.firstChild || null);
-    setPlayerGateMessage('Checking this video against your FocusLock topics…');
 
     if (state.watchInFlightKey === key) return;
     const candidate = extractWatchCandidate(site, route);
@@ -543,19 +322,13 @@
 
     if (!response?.ok || !response.decisions || response.revision !== state.aiRevision) {
       setHtmlAttr('data-focuslock-video-gate', 'rejected');
-      setPlayerGateMessage(response?.error || 'AI topic check is unavailable. Playback stays blocked.', true);
-      stopMedia();
+      removeRejectedWatchPlayer(site);
       return;
     }
     const allowed = response.decisions[candidate.id] === true;
     state.watchDecisions.set(key, allowed);
     setHtmlAttr('data-focuslock-video-gate', allowed ? 'approved' : 'rejected');
-    if (allowed) {
-      removeElement('focuslock-ai-player-gate');
-    } else {
-      setPlayerGateMessage('Blocked by AI topic tracking: this video does not match your allowed topics.', true);
-      stopMedia();
-    }
+    if (!allowed) removeRejectedWatchPlayer(site);
   }
 
   function applyYoutubePass(route) {
@@ -564,52 +337,107 @@
       location.replace(route.watchUrl);
       return;
     }
+
+    removeMatching([
+      'ytd-mini-guide-renderer',
+      'ytd-guide-renderer',
+      '#guide',
+      '#guide-button',
+      'tp-yt-app-drawer',
+      'ytm-pivot-bar-renderer',
+      'ytd-notification-topbar-button-renderer',
+      'ytd-topbar-menu-button-renderer:has(a[href*="/upload"])',
+      'yt-button-view-model:has(a[href*="/upload"])',
+      'ytd-shorts',
+      'ytm-shorts-lockup-view-model',
+      'ytd-reel-shelf-renderer',
+      'ytm-reel-shelf-renderer',
+      'grid-shelf-view-model',
+      'ytd-rich-shelf-renderer',
+      'ytd-horizontal-card-list-renderer',
+      'ytd-feed-filter-chip-bar-renderer',
+      '#chips-wrapper',
+      'ytd-ad-slot-renderer',
+      'ytd-promoted-sparkles-web-renderer',
+      'ytd-search-pyv-renderer',
+      'ytd-statement-banner-renderer',
+      'ytd-brand-video-singleton-renderer',
+      'yt-mealbar-promo-renderer',
+      '#mouseover-overlay',
+      'ytd-video-preview',
+    ].join(', '));
+
     if (route.kind === 'home-or-feed') {
-      ensureHomePanel('youtube');
-      removeElement('focuslock-ai-bar');
-      removeElement('focuslock-ai-player-gate');
-      clearChildren('ytd-browse ytd-rich-grid-renderer #contents, ytd-browse ytd-section-list-renderer #contents, ytd-shorts');
+      removeMatching('ytd-browse, ytm-browse, ytd-rich-grid-renderer');
       stopMedia();
       return;
     }
-    removeElement('focuslock-restricted-panel');
+
     if (route.kind === 'watch') {
-      removeElement('focuslock-ai-bar');
-      clearChildren('#related #items, ytd-watch-next-secondary-results-renderer #items, #comments #contents, #chat');
+      removeMatching([
+        '#secondary',
+        '#secondary-inner',
+        '#related',
+        'ytd-watch-next-secondary-results-renderer',
+        '#comments',
+        'ytd-comments',
+        'ytm-comment-section-renderer',
+        '#chat',
+        '#chat-container',
+        'ytd-live-chat-frame',
+        'ytd-merch-shelf-renderer',
+        '#ticket-shelf',
+        '#bottom-row',
+        '#actions',
+        '#description',
+        'ytd-watch-metadata #owner',
+        'ytd-watch-metadata #info-container',
+        '.html5-endscreen',
+        '.ytp-endscreen-content',
+        '.ytp-ce-element',
+        '.ytp-pause-overlay',
+        '.ytp-suggestion-set',
+      ].join(', '));
       const autonext = document.querySelector('.ytp-autonext-toggle-button[aria-checked="true"]');
-      if (autonext) { try { autonext.click(); } catch (_) { /* ignore */ } }
+      if (autonext) {
+        try { autonext.click(); } catch (_) { /* ignore */ }
+      }
+      removeMatching('.ytp-autonext-toggle-button');
       stopStrayVideos('#movie_player, ytd-player');
       if (state.aiTracking) void enforceWatchAiGate('youtube', route);
-      else {
-        setHtmlAttr('data-focuslock-video-gate', 'approved');
-        removeElement('focuslock-ai-player-gate');
-      }
+      else setHtmlAttr('data-focuslock-video-gate', 'approved');
       return;
     }
+
     if (route.kind === 'search') {
-      removeElement('focuslock-ai-player-gate');
       setHtmlAttr('data-focuslock-video-gate', null);
       stopMedia();
-      // Rewrite any Shorts card links to standard /watch URLs
-      for (const a of document.querySelectorAll('ytd-video-renderer a[href*="/shorts/"]')) {
-        const sid = Restricted.youtubeIdFromHref(a.getAttribute('href'), location.origin);
-        if (sid) a.setAttribute('href', `/watch?v=${sid}`);
+      removeMatching([
+        'ytd-shelf-renderer',
+        'ytd-channel-renderer',
+        'ytd-playlist-renderer',
+        'ytd-radio-renderer',
+        'ytd-movie-renderer',
+        'ytd-clarification-renderer',
+        'ytd-info-panel-container-renderer',
+        'ytd-secondary-search-container-renderer',
+      ].join(', '));
+      for (const lockup of document.querySelectorAll('yt-lockup-view-model')) {
+        if (!isYoutubeVideoLockup(lockup)) removeDomElement(lockup);
+      }
+      for (const card of document.querySelectorAll('ytd-video-renderer, ytm-video-with-context-renderer, yt-lockup-view-model')) {
+        rewriteShortsLinks(card);
       }
       if (state.aiTracking) {
         resetSearchSession(location.href);
-        const container = document.querySelector('ytd-search #contents, ytd-search #container, ytm-search');
-        if (container) {
-          ensureAiBar(container.parentElement || container, container);
-          void triggerNextAiBatch(state.searchTotalChecked === 0);
-        }
-      } else {
-        removeElement('focuslock-ai-bar');
+        void triggerNextAiBatch(state.searchTotalChecked === 0);
       }
     }
   }
 
   function isPromotedXArticle(article) {
     if (!article) return false;
+    if (article.querySelector('[data-testid="placementTracking"]')) return true;
     for (const span of article.querySelectorAll('span')) {
       if (span.textContent?.trim() === 'Ad' && !span.closest('[data-testid="tweetText"]')) return true;
     }
@@ -617,108 +445,189 @@
   }
 
   function hasXVideo(article) {
-    return Boolean(article?.querySelector('video, [data-testid="videoPlayer"], [data-testid="videoComponent"]'));
+    return Boolean(article?.querySelector('video, [data-testid="videoPlayer"], [data-testid="videoComponent"], [data-testid="playButton"]'));
+  }
+
+  function topLevelXArticle(cell) {
+    const articles = cell.querySelectorAll('article[data-testid="tweet"]');
+    for (const article of articles) {
+      if (!article.parentElement?.closest('article[data-testid="tweet"]')) return article;
+    }
+    return null;
+  }
+
+  function cleanXHeader() {
+    const header = document.querySelector('header[role="banner"]');
+    if (!header) return;
+    const keepLinks = new Set(
+      header.querySelectorAll('a[href="/explore"], a[data-testid="AppTabBar_Explore_Link"], a[href="/search"], h1 a, a[aria-label="X"]'),
+    );
+    for (const item of [...header.querySelectorAll('nav a, nav button, a[data-testid="SideNav_NewTweet_Button"], [data-testid="SideNav_AccountSwitcher_Button"]')]) {
+      if (!keepLinks.has(item)) removeDomElement(item);
+    }
+    removeMatching('a[href="/i/grok"], button[aria-label*="Grok" i]', header);
+  }
+
+  function cleanXSidebar(keepSearch) {
+    const sidebar = document.querySelector('[data-testid="sidebarColumn"]');
+    if (!sidebar) return;
+    const searchForm = keepSearch ? sidebar.querySelector('form[role="search"]') : null;
+    if (!searchForm) {
+      removeDomElement(sidebar);
+      return;
+    }
+    let branch = searchForm;
+    while (branch && branch.parentElement) {
+      const parent = branch.parentElement;
+      for (const sibling of [...parent.children]) {
+        if (sibling !== branch && !sibling.contains(searchForm)) {
+          removeDomElement(sibling);
+        }
+      }
+      if (parent === sidebar) break;
+      branch = parent;
+    }
+  }
+
+  function preserveVirtualCellOrder(cell) {
+    const transform = cell.style?.transform || '';
+    const match = transform.match(/translateY\(\s*(-?\d+(?:\.\d+)?)px\s*\)/i);
+    if (!match) return;
+    const order = String(Math.max(0, Math.round(Number(match[1]))));
+    if (cell.style.order !== order) cell.style.order = order;
   }
 
   function applyXPass(route) {
     if (route.kind === 'auth') {
-      removeElement('focuslock-x-bar');
-      removeElement('focuslock-restricted-panel');
-      removeElement('focuslock-ai-bar');
-      removeElement('focuslock-ai-player-gate');
       setHtmlAttr('data-focuslock-video-gate', null);
       return;
     }
-    ensureXBar(route);
+
+    removeMatching([
+      '[data-testid="DMDrawer"]',
+      '[data-testid="GrokDrawer"]',
+      '[data-testid="BottomBar"]',
+      '[data-testid="inline_reply_offscreen"]',
+      '[data-testid="placementTracking"]',
+      '[data-testid="inlinePrompt"]',
+      '[data-testid="trend"]',
+      '[data-testid="UserCell"]',
+      'aside[aria-label*="Subscribe" i]',
+      'nav[aria-label="Footer"]',
+      '[aria-label="Timeline: Trending now"]',
+      '[aria-label="Who to follow"]',
+    ].join(', '));
+    cleanXHeader();
+
     if (route.kind === 'home-or-feed') {
-      ensureHomePanel('x');
-      removeElement('focuslock-ai-bar');
-      removeElement('focuslock-ai-player-gate');
       setHtmlAttr('data-focuslock-video-gate', null);
-      clearChildren('[data-testid="primaryColumn"] [aria-label^="Timeline:"]');
+      const primary = document.querySelector('[data-testid="primaryColumn"]');
+      const primaryHasSearch = Boolean(primary?.querySelector('form[role="search"]'));
+      if (primary) {
+        removeMatching('[aria-label^="Timeline:"], [role="tablist"]', primary);
+        for (const textarea of primary.querySelectorAll('[data-testid="tweetTextarea_0"]')) {
+          const box = textarea.closest('[data-testid="cellInnerDiv"]') || textarea.closest('div[aria-label]') || textarea.parentElement;
+          removeDomElement(box || textarea);
+        }
+      }
+      cleanXSidebar(!primaryHasSearch);
       stopMedia();
       return;
     }
-    removeElement('focuslock-restricted-panel');
+
+    cleanXSidebar(false);
+
     if (route.kind === 'search') {
-      removeElement('focuslock-ai-player-gate');
       setHtmlAttr('data-focuslock-video-gate', null);
-      for (const cell of document.querySelectorAll('[data-testid="primaryColumn"] [data-testid="cellInnerDiv"]')) {
-        const article = cell.querySelector('article[data-testid="tweet"]');
+      removeMatching('[data-testid="primaryColumn"] [role="tablist"] a[href*="f=user"], [data-testid="primaryColumn"] [role="tablist"] a[href*="f=list"]');
+      for (const cell of [...document.querySelectorAll('[data-testid="primaryColumn"] [data-testid="cellInnerDiv"]')]) {
+        const article = topLevelXArticle(cell);
         if (!article) {
-          if (cell.querySelector('[data-testid="UserCell"], [data-testid="trend"]')) cell.setAttribute('data-focuslock-hidden', '1');
+          if (cell.querySelector('[data-testid="UserCell"], [data-testid="trend"], [data-testid="inlinePrompt"], [data-testid="placementTracking"]')) {
+            removeDomElement(cell);
+          } else {
+            preserveVirtualCellOrder(cell);
+          }
           continue;
         }
-        if (isPromotedXArticle(article)) {
-          article.setAttribute('data-focuslock-x-video', '0');
-          cell.setAttribute('data-focuslock-hidden', '1');
+        if (isPromotedXArticle(article) || !hasXVideo(article)) {
+          removeDomElement(cell);
           continue;
         }
-        const isVideo = hasXVideo(article);
-        article.setAttribute('data-focuslock-x-video', isVideo ? '1' : '0');
-        if (!isVideo) cell.setAttribute('data-focuslock-hidden', '1');
-        else if (!state.aiTracking) cell.removeAttribute('data-focuslock-hidden');
+        preserveVirtualCellOrder(cell);
+        article.setAttribute('data-focuslock-x-video', '1');
       }
+      stopStrayVideos('article[data-focuslock-x-video="1"]');
       if (state.aiTracking) {
         resetSearchSession(location.href);
-        const primary = document.querySelector('[data-testid="primaryColumn"]');
-        if (primary) {
-          ensureAiBar(primary, primary.firstChild);
-          void triggerNextAiBatch(state.searchTotalChecked === 0);
-        }
-      } else {
-        removeElement('focuslock-ai-bar');
+        void triggerNextAiBatch(state.searchTotalChecked === 0);
       }
       return;
     }
+
     if (route.kind === 'status') {
-      removeElement('focuslock-ai-bar');
       const cells = [...document.querySelectorAll('[data-testid="primaryColumn"] [data-testid="cellInnerDiv"]')];
       let focalArticle = null;
-      for (const article of document.querySelectorAll('[data-testid="primaryColumn"] article[data-testid="tweet"]')) {
+      for (const cell of cells) {
+        const article = topLevelXArticle(cell);
+        if (!article) continue;
         const links = [...article.querySelectorAll('a[href*="/status/"]')];
         const isFocal = links.some((a) => Restricted.xIdFromHref(a.getAttribute('href'), location.origin) === route.id && a.querySelector('time'));
         if (isFocal) { focalArticle = article; break; }
       }
       if (!focalArticle) {
-        // Fallback: check links even without <time> if DOM is still hydrating.
-        for (const article of document.querySelectorAll('[data-testid="primaryColumn"] article[data-testid="tweet"]')) {
+        for (const cell of cells) {
+          const article = topLevelXArticle(cell);
+          if (!article) continue;
           if (article.getAttribute('tabindex') === '-1') { focalArticle = article; break; }
         }
       }
-      if (focalArticle) {
+      if (!focalArticle) {
+        const matching = [];
         for (const cell of cells) {
-          const article = cell.querySelector('article[data-testid="tweet"]');
-          if (article === focalArticle) {
-            article.setAttribute('data-focuslock-x-focal', '1');
-            cell.removeAttribute('data-focuslock-hidden');
+          const article = topLevelXArticle(cell);
+          if (!article) continue;
+          if ([...article.querySelectorAll('a[href*="/status/"]')].some((a) => Restricted.xIdFromHref(a.getAttribute('href'), location.origin) === route.id)) {
+            matching.push(article);
+          }
+        }
+        if (matching.length === 1) focalArticle = matching[0];
+      }
+      if (focalArticle) {
+        const focalCell = focalArticle.closest('[data-testid="cellInnerDiv"]');
+        for (const cell of cells) {
+          if (cell === focalCell) {
+            focalArticle.setAttribute('data-focuslock-x-focal', '1');
+            cell.setAttribute('data-focuslock-x-focal-cell', '1');
+            preserveVirtualCellOrder(cell);
           } else {
-            article?.removeAttribute('data-focuslock-x-focal');
-            cell.setAttribute('data-focuslock-hidden', '1');
+            removeDomElement(cell);
           }
         }
         stopStrayVideos('article[data-focuslock-x-focal="1"]');
         if (state.aiTracking) void enforceWatchAiGate('x', route);
-        else {
-          setHtmlAttr('data-focuslock-video-gate', 'approved');
-          removeElement('focuslock-ai-player-gate');
-        }
+        else setHtmlAttr('data-focuslock-video-gate', 'approved');
       }
     }
   }
 
   function applyPass() {
-    if (!state.active) return;
-    const route = currentRoute();
-    if (!route.site || route.site !== state.site) {
-      deactivate();
-      return;
+    if (!state.active || state.applying) return;
+    state.applying = true;
+    try {
+      const route = currentRoute();
+      if (!route.site || route.site !== state.site) {
+        deactivate();
+        return;
+      }
+      setHtmlAttr('data-focuslock-restricted', state.site);
+      setHtmlAttr('data-focuslock-route', route.kind);
+      setHtmlAttr('data-focuslock-ai', state.aiTracking ? 'on' : 'off');
+      if (state.site === 'youtube') applyYoutubePass(route);
+      else if (state.site === 'x') applyXPass(route);
+    } finally {
+      state.applying = false;
     }
-    setHtmlAttr('data-focuslock-restricted', state.site);
-    setHtmlAttr('data-focuslock-route', route.kind);
-    setHtmlAttr('data-focuslock-ai', state.aiTracking ? 'on' : 'off');
-    if (state.site === 'youtube') applyYoutubePass(route);
-    else if (state.site === 'x') applyXPass(route);
   }
 
   function handleUrlTransition() {
@@ -743,10 +652,11 @@
   function startObservers() {
     if (!state.observer && typeof MutationObserver !== 'undefined') {
       let scheduled = false;
-      state.observer = new MutationObserver(() => {
-        if (!state.active) return;
+      state.observer = new MutationObserver((mutations) => {
+        if (!state.active || state.applying) return;
+        const hasAdditions = mutations.some((m) => m.addedNodes && m.addedNodes.length > 0);
         handleUrlTransition();
-        if (scheduled) return;
+        if (!hasAdditions || scheduled) return;
         scheduled = true;
         queueMicrotask(() => {
           scheduled = false;
@@ -757,6 +667,7 @@
     }
     if (!state.urlPollTimer) {
       state.urlPollTimer = setInterval(handleUrlTransition, 250);
+      window.addEventListener('focuslock:locationchange', handleUrlTransition);
       window.addEventListener('scroll', onScrollEvent, { passive: true });
       window.addEventListener('wheel', onScrollEvent, { passive: true });
       window.addEventListener('touchmove', onScrollEvent, { passive: true });
@@ -770,18 +681,24 @@
       clearInterval(state.urlPollTimer);
       state.urlPollTimer = null;
     }
+    window.removeEventListener('focuslock:locationchange', handleUrlTransition);
     window.removeEventListener('scroll', onScrollEvent);
     window.removeEventListener('wheel', onScrollEvent);
     window.removeEventListener('touchmove', onScrollEvent);
   }
 
   function activate({ site, aiTracking, aiRevision, aiError, onRouteChange }) {
-    const aiChanged = state.aiTracking !== Boolean(aiTracking) || state.aiRevision !== (aiRevision || '');
+    const nextAi = Boolean(aiTracking);
+    const nextRev = aiRevision || '';
+    const nextErr = aiError || '';
+    const urlChanged = state.lastUrl !== location.href;
+    const aiChanged = state.aiTracking !== nextAi || state.aiRevision !== nextRev;
+    const siteChanged = !state.active || state.site !== site;
     state.active = true;
     state.site = site;
-    state.aiTracking = Boolean(aiTracking);
-    state.aiRevision = aiRevision || '';
-    state.aiError = aiError || '';
+    state.aiTracking = nextAi;
+    state.aiRevision = nextRev;
+    state.aiError = nextErr;
     state.lastUrl = location.href;
     if (onRouteChange) state.onRouteChange = onRouteChange;
     if (aiChanged) {
@@ -789,11 +706,7 @@
       state.watchDecisions.clear();
     }
     startObservers();
-    applyPass();
-    if (state.aiTracking && state.aiError) {
-      const route = currentRoute();
-      if (route.kind === 'search') updateAiBar(`${state.aiError} Videos stay hidden.`, { error: true });
-    }
+    if (siteChanged || aiChanged || urlChanged) applyPass();
   }
 
   function deactivate() {
@@ -803,7 +716,6 @@
     state.aiRevision = '';
     state.aiError = '';
     stopObservers();
-    endPending();
     setHtmlAttr('data-focuslock-restricted', null);
     setHtmlAttr('data-focuslock-route', null);
     setHtmlAttr('data-focuslock-ai', null);
@@ -812,19 +724,14 @@
     for (const node of document.querySelectorAll('[data-focuslock-ai-item]')) node.removeAttribute('data-focuslock-ai-item');
     for (const node of document.querySelectorAll('[data-focuslock-x-video]')) node.removeAttribute('data-focuslock-x-video');
     for (const node of document.querySelectorAll('[data-focuslock-x-focal]')) node.removeAttribute('data-focuslock-x-focal');
-    removeElement('focuslock-restricted-panel');
-    removeElement('focuslock-x-bar');
-    removeElement('focuslock-ai-bar');
-    removeElement('focuslock-ai-player-gate');
+    for (const node of document.querySelectorAll('[data-focuslock-x-focal-cell]')) node.removeAttribute('data-focuslock-x-focal-cell');
   }
 
   root.FocusLockSiteRestrictor = {
-    beginPending,
-    endPending,
     activate,
     deactivate,
     stopMedia,
-    submitRestrictedSearch,
+    hadDomRemovals: () => state.removedCount > 0,
     extractYoutubeSearchCandidates,
     extractXSearchCandidates,
   };

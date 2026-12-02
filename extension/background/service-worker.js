@@ -990,25 +990,34 @@ async function enforceTab(tabId, url) {
   if (!url) return;
   let state = await ensureState();
   let v = verdictFor(url, state, nowMs());
-  if (v.blocked) {
-    // Never make an already-known block wait on Clerk/Convex availability.
+  if (v.blocked || state.cloudSitesLoaded) {
+    // Never make an already-known block or loaded policy cache wait on Clerk/Convex.
     void refreshCloudBeforeVerdict().catch(() => {});
   } else {
     state = await refreshCloudBeforeVerdict();
     v = verdictFor(url, state, nowMs());
   }
-  // Record that a verdict was delivered for this tab+URL so secondary
-  // enforcement points (tabs.onUpdated) can skip duplicate work.
-  mem.lastEnforced.set(tabId, url);
   const restrictedSite = restrictedSiteForVerdict(url, v, state);
   if (!v.blocked || restrictedSite) {
+    mem.lastEnforced.set(tabId, url);
     if (tabId >= 0 && Restricted?.siteForUrl?.(url)) {
       try { Promise.resolve(chrome.tabs.sendMessage?.(tabId, { type: 'focuslockStateChanged' })).catch(() => {}); }
       catch (_) { /* tab may not have content script mounted yet */ }
     }
     return;
   }
-  // log + redirect
+  const dest = chrome.runtime.getURL('blocked/blocked.html')
+    + '?url=' + encodeURIComponent(url.slice(0, 800))
+    + '&list=' + encodeURIComponent(v.listName || '')
+    + '&mode=' + encodeURIComponent(v.mode || '')
+    + '&reason=' + encodeURIComponent(v.reason || '');
+  try {
+    if (tabId >= 0) await chrome.tabs.update(tabId, { url: dest });
+    mem.lastEnforced.set(tabId, url);
+  } catch (e) {
+    mem.lastEnforced.delete(tabId);
+  }
+  // log after initiating redirect so storage locks never delay blocking
   const domain = M.domainOf(url);
   const previousAttempt = mem.lastAttempt.get(tabId);
   const duplicateAttempt = previousAttempt && previousAttempt.url === url && nowMs() - previousAttempt.at < 1500;
@@ -1020,14 +1029,6 @@ async function enforceTab(tabId, url) {
     try { await Store.save(state); }
     catch (error) { console.warn('[focuslock] block logging could not be saved', error); }
   }
-  const dest = chrome.runtime.getURL('blocked/blocked.html')
-    + '?url=' + encodeURIComponent(url.slice(0, 800))
-    + '&list=' + encodeURIComponent(v.listName || '')
-    + '&mode=' + encodeURIComponent(v.mode || '')
-    + '&reason=' + encodeURIComponent(v.reason || '');
-  try {
-    if (tabId >= 0) await chrome.tabs.update(tabId, { url: dest });
-  } catch (e) { /* tab gone */ }
 }
 
 // Secondary enforcement (tabs.onUpdated loading/complete): only run a verdict
@@ -1054,14 +1055,15 @@ chrome.tabs.onActivated.addListener(async (info) => {
 
 chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
   await ensureState();
+  const nextUrl = change.url || tab.url || '';
   if (tab.active && change.status === 'loading' && change.url) {
     const focusedWindow = await chrome.windows.getLastFocused();
     if (focusedWindow.focused && (tab.windowId == null || focusedWindow.id === tab.windowId)) {
       await setActive(change.url, tabId, true);
     }
     await enforceTabIfChanged(tabId, change.url);
-  } else if (tab.active && tab.url && change.status === 'complete') {
-    await enforceTabIfChanged(tabId, tab.url);
+  } else if (nextUrl && (change.url || change.status === 'complete')) {
+    await enforceTabIfChanged(tabId, nextUrl);
   }
 });
 
@@ -1088,6 +1090,12 @@ chrome.windows.onFocusChanged.addListener(async (winId) => {
 });
 
 chrome.webNavigation.onBeforeNavigate.addListener(async (details) => {
+  if (details.frameId !== 0) return;
+  if (details.url.startsWith(chrome.runtime.getURL('blocked/'))) return;
+  await enforceTab(details.tabId, details.url);
+});
+
+chrome.webNavigation.onCommitted?.addListener?.(async (details) => {
   if (details.frameId !== 0) return;
   if (details.url.startsWith(chrome.runtime.getURL('blocked/'))) return;
   await enforceTab(details.tabId, details.url);
@@ -1173,6 +1181,14 @@ async function updateBadge(state) {
   } catch (e) { /* ignore */ }
 }
 
+function sameOriginHttpUrl(a, b) {
+  try {
+    const ua = new URL(a);
+    const ub = new URL(b);
+    return ua.origin === ub.origin && /^https?:$/i.test(ua.protocol);
+  } catch (_) { return false; }
+}
+
 // messages from popup / options / blocked page
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const extensionPrefix = `chrome-extension://${chrome.runtime.id}/`;
@@ -1185,12 +1201,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     sendResponse({ ok: false, error: 'Untrusted message sender.' });
     return false;
   }
-  if (msg.type === 'verdict' && (typeof msg.url !== 'string' || (fromContentScript && msg.url !== sender.url))) {
+  if (msg.type === 'verdict' && (typeof msg.url !== 'string'
+      || (fromContentScript && msg.url !== sender.url && !sameOriginHttpUrl(msg.url, sender.url)))) {
     sendResponse({ ok: false, error: 'Invalid verdict request.' });
     return false;
   }
   if (msg.type === 'restrictedReview' && (!fromContentScript || (sender.frameId != null && sender.frameId !== 0) ||
-      typeof msg.url !== 'string' || msg.url !== sender.url || !Restricted?.siteForUrl?.(msg.url))) {
+      typeof msg.url !== 'string' || (msg.url !== sender.url && !sameOriginHttpUrl(msg.url, sender.url)) || !Restricted?.siteForUrl?.(msg.url))) {
     sendResponse({ ok: false, error: 'Topic review is available only on eligible restricted pages.' });
     return false;
   }
@@ -1213,7 +1230,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const cached = verdictFor(msg.url, state, nowMs());
       let effectiveState = state;
       let verdict = cached;
-      if (cached.blocked) {
+      if (cached.blocked || state.cloudSitesLoaded) {
         void refreshCloudBeforeVerdict().catch(() => {});
       } else {
         effectiveState = await refreshCloudBeforeVerdict();

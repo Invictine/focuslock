@@ -40,6 +40,14 @@ test('routes YouTube and X URLs into search, video, auth, or home-or-feed', () =
     { site: 'x', kind: 'search', query: 'calculus filter:videos' });
   assert.deepEqual(JSON.parse(JSON.stringify(restricted.routeForUrl('https://x.com/user/status/1859220569262694787'))),
     { site: 'x', kind: 'status', id: '1859220569262694787' });
+  assert.deepEqual(JSON.parse(JSON.stringify(restricted.routeForUrl('https://x.com/user/status/1859220569262694787/video/1'))),
+    { site: 'x', kind: 'status', id: '1859220569262694787' });
+  assert.deepEqual(JSON.parse(JSON.stringify(restricted.routeForUrl('https://x.com/user/status/1859220569262694787/photo/1'))),
+    { site: 'x', kind: 'status', id: '1859220569262694787' });
+  assert.deepEqual(JSON.parse(JSON.stringify(restricted.routeForUrl('https://x.com/i/web/status/1859220569262694787/video/1'))),
+    { site: 'x', kind: 'status', id: '1859220569262694787' });
+  assert.deepEqual(JSON.parse(JSON.stringify(restricted.routeForUrl('https://x.com/user/status/1859220569262694787/quotes'))),
+    { site: 'x', kind: 'home-or-feed' });
 });
 
 test('sanitizes bounded review candidates for AI topic checks', () => {

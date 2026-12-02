@@ -41,8 +41,14 @@
       const host = url.hostname.toLowerCase().replace(/^www\./, '');
       if (!['x.com', 'twitter.com'].includes(host) && !host.endsWith('.x.com') && !host.endsWith('.twitter.com')) return '';
       const parts = url.pathname.split('/').filter(Boolean);
-      const id = (parts.length === 3 && parts[1] === 'status') ? parts[2]
-        : (parts.length === 4 && parts[0] === 'i' && parts[1] === 'web' && parts[2] === 'status') ? parts[3] : '';
+      const mediaTabs = new Set(['video', 'photo', 'analytics']);
+      let id = '';
+      if (parts[1] === 'status' && (parts.length === 3 || (parts.length >= 4 && mediaTabs.has(parts[3])))) {
+        id = parts[2];
+      } else if (parts[0] === 'i' && parts[1] === 'web' && parts[2] === 'status'
+          && (parts.length === 4 || (parts.length >= 5 && mediaTabs.has(parts[4])))) {
+        id = parts[3];
+      }
       return /^[0-9]{1,20}$/.test(id) ? id : '';
     } catch (_) { return ''; }
   }

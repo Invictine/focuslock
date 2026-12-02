@@ -103,6 +103,9 @@ JSON.stringify({ ok: false, error: 'Untrusted message sender.' }));
 assert.equal(JSON.stringify(await send({ type: 'verdict', url: 'https://attacker.test/' },
   { id: 'focuslock-test', tab: { id: 1 }, url: 'https://reddit.com/' })),
 JSON.stringify({ ok: false, error: 'Invalid verdict request.' }));
+assert.equal((await send({ type: 'verdict', url: 'https://reddit.com/r/focus/' },
+  { id: 'focuslock-test', tab: { id: 1 }, url: 'https://reddit.com/' })).blocked, true,
+'Same-origin SPA navigation verdict stays valid during pushState races');
 
 const extensionSender = { id: 'focuslock-test', url: 'chrome-extension://focuslock-test/blocked/blocked.html' };
 const strictState = structuredClone(state);
@@ -409,6 +412,13 @@ assert.equal(reviewCalls, 1);
 tabUpdates.length = 0;
 await resetState({ ...savedState, permanentSites: ['youtube.com'] });
 await handlers.beforeNavigate({ tabId: 40, frameId: 0, url: 'https://www.youtube.com/' });
+assert.equal(tabUpdates.length, 1);
+assert.match(tabUpdates[0].url, /blocked\/blocked\.html/);
+
+// Background tab navigation to a blocked site is also enforced immediately.
+tabUpdates.length = 0;
+await handlers.updated(42, { status: 'loading', url: 'https://www.youtube.com/watch?v=abc' },
+  { id: 42, url: 'https://www.youtube.com/watch?v=abc', active: false });
 assert.equal(tabUpdates.length, 1);
 assert.match(tabUpdates[0].url, /blocked\/blocked\.html/);
 
