@@ -60,3 +60,6 @@ extension/node_modules/
 extension/dist/
 extension/.env
 extension/*.pem
+
+# Agent CLI / QA artifacts
+.playwright-cli/
