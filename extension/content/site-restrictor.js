@@ -18,6 +18,11 @@
     removedCount: 0,
     observer: null,
     urlPollTimer: null,
+    playerResizeObserver: null,
+    playerObservedNodes: new WeakSet(),
+    playerResizeRaf: 0,
+    playerResizeTimer: null,
+    lastPlayerResizeAt: 0,
     videoGuardHooked: new WeakSet(),
     searchSessionKey: '',
     searchInFlight: false,
@@ -299,11 +304,80 @@
     }
   }
 
+  function youtubeWatchPlayerNeedsResize() {
+    const mp = document.querySelector('#movie_player');
+    if (!mp) return false;
+    const mpRect = mp.getBoundingClientRect();
+    if (mpRect.width <= 0 || mpRect.height <= 0) return false;
+    const video = mp.querySelector('video.html5-main-video, video');
+    if (video) {
+      const vRect = video.getBoundingClientRect();
+      if (vRect.width <= 0 || vRect.height <= 0) return true;
+      if (vRect.width > mpRect.width + 2 || vRect.height > mpRect.height + 2) return true;
+      if (vRect.width < mpRect.width - 2 && vRect.height < mpRect.height - 2) return true;
+      const leftGap = vRect.left - mpRect.left;
+      const rightGap = mpRect.right - vRect.right;
+      if (Math.abs(leftGap - rightGap) > 4) return true;
+    }
+    const chromeBottom = mp.querySelector('.ytp-chrome-bottom');
+    if (chromeBottom) {
+      const cbRect = chromeBottom.getBoundingClientRect();
+      if (cbRect.width > 0 && Math.abs(cbRect.width - (mpRect.width - 24)) > 16) return true;
+    }
+    return false;
+  }
+
+  function dispatchYoutubeResizeIfNeeded(force = false) {
+    if (!state.active || state.site !== 'youtube') return;
+    if (currentRoute().kind !== 'watch') return;
+    if (state.aiTracking && docEl()?.getAttribute('data-focuslock-video-gate') !== 'approved') return;
+    if (!force && !youtubeWatchPlayerNeedsResize()) return;
+    const now = Date.now();
+    if (now - state.lastPlayerResizeAt < 120) return;
+    state.lastPlayerResizeAt = now;
+    try {
+      window.dispatchEvent(new Event('resize'));
+    } catch (_) { /* ignore */ }
+  }
+
+  function scheduleYoutubeWatchResize(force = false) {
+    if (typeof requestAnimationFrame === 'function' && !state.playerResizeRaf) {
+      state.playerResizeRaf = requestAnimationFrame(() => {
+        state.playerResizeRaf = 0;
+        dispatchYoutubeResizeIfNeeded(force);
+      });
+    }
+    if (!state.playerResizeTimer) {
+      state.playerResizeTimer = setTimeout(() => {
+        state.playerResizeTimer = null;
+        dispatchYoutubeResizeIfNeeded(false);
+      }, 200);
+    }
+  }
+
+  function observeYoutubeWatchPlayer() {
+    if (typeof ResizeObserver === 'undefined') return;
+    if (!state.playerResizeObserver) {
+      state.playerResizeObserver = new ResizeObserver(() => {
+        if (!state.active || state.site !== 'youtube') return;
+        scheduleYoutubeWatchResize(false);
+      });
+    }
+    for (const sel of ['#movie_player', '#player-full-bleed-container', 'ytd-watch-flexy #primary']) {
+      const el = document.querySelector(sel);
+      if (el && !state.playerObservedNodes.has(el)) {
+        state.playerObservedNodes.add(el);
+        state.playerResizeObserver.observe(el);
+      }
+    }
+  }
+
   async function enforceWatchAiGate(site, route) {
     const key = `${state.aiRevision}:${site}:${route.id}`;
     if (state.watchDecisions.has(key)) {
       const allowed = state.watchDecisions.get(key) === true;
       setHtmlAttr('data-focuslock-video-gate', allowed ? 'approved' : 'rejected');
+      if (allowed && site === 'youtube') scheduleYoutubeWatchResize(true);
       if (!allowed) removeRejectedWatchPlayer(site);
       return;
     }
@@ -328,6 +402,7 @@
     const allowed = response.decisions[candidate.id] === true;
     state.watchDecisions.set(key, allowed);
     setHtmlAttr('data-focuslock-video-gate', allowed ? 'approved' : 'rejected');
+    if (allowed && site === 'youtube') scheduleYoutubeWatchResize(true);
     if (!allowed) removeRejectedWatchPlayer(site);
   }
 
@@ -374,11 +449,17 @@
     }
 
     if (route.kind === 'watch') {
-      removeMatching([
+      const removed = removeMatching([
         '#secondary',
         '#secondary-inner',
         '#related',
         'ytd-watch-next-secondary-results-renderer',
+        '#panels-full-bleed-container',
+        '#squeezeback-constraining-container',
+        '#panels',
+        '#inline-panels',
+        '#playlist',
+        'ytd-playlist-panel-renderer',
         '#comments',
         'ytd-comments',
         'ytm-comment-section-renderer',
@@ -404,6 +485,8 @@
       }
       removeMatching('.ytp-autonext-toggle-button');
       stopStrayVideos('#movie_player, ytd-player');
+      observeYoutubeWatchPlayer();
+      scheduleYoutubeWatchResize(removed > 0);
       if (state.aiTracking) void enforceWatchAiGate('youtube', route);
       else setHtmlAttr('data-focuslock-video-gate', 'approved');
       return;
@@ -677,6 +760,17 @@
   function stopObservers() {
     state.observer?.disconnect();
     state.observer = null;
+    state.playerResizeObserver?.disconnect();
+    state.playerResizeObserver = null;
+    state.playerObservedNodes = new WeakSet();
+    if (state.playerResizeRaf && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(state.playerResizeRaf);
+      state.playerResizeRaf = 0;
+    }
+    if (state.playerResizeTimer) {
+      clearTimeout(state.playerResizeTimer);
+      state.playerResizeTimer = null;
+    }
     if (state.urlPollTimer) {
       clearInterval(state.urlPollTimer);
       state.urlPollTimer = null;

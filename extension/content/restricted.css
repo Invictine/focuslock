@@ -36,6 +36,12 @@ html[data-focuslock-restricted="youtube"] :is(
   #secondary-inner,
   #related,
   ytd-watch-next-secondary-results-renderer,
+  #panels-full-bleed-container,
+  #squeezeback-constraining-container,
+  #panels,
+  #inline-panels,
+  #playlist,
+  ytd-playlist-panel-renderer,
   #comments,
   ytd-comments,
   ytm-comment-section-renderer,
@@ -82,10 +88,28 @@ html[data-focuslock-restricted="youtube"][data-focuslock-route="watch"] ytd-watc
   justify-content: center !important;
 }
 
+html[data-focuslock-restricted="youtube"][data-focuslock-route="watch"] ytd-watch-flexy #columns::after {
+  display: none !important;
+  width: 0 !important;
+}
+
 html[data-focuslock-restricted="youtube"][data-focuslock-route="watch"] ytd-watch-flexy #primary {
   max-width: 1120px !important;
   width: 100% !important;
   margin: 0 auto !important;
+}
+
+html[data-focuslock-restricted="youtube"][data-focuslock-route="watch"] #panels-full-bleed-container,
+html[data-focuslock-restricted="youtube"][data-focuslock-route="watch"] #squeezeback-constraining-container {
+  display: none !important;
+  width: 0 !important;
+  flex: 0 0 0 !important;
+}
+
+html[data-focuslock-restricted="youtube"][data-focuslock-route="watch"] #player-full-bleed-container {
+  width: 100% !important;
+  max-width: none !important;
+  flex: 1 1 100% !important;
 }
 
 /* AI topic tracking layer on YouTube */

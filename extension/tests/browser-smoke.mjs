@@ -234,18 +234,44 @@ try {
       return route.fulfill({
         status: 200,
         contentType: 'text/html',
-        body: `<!doctype html><html><head><title>Rust async tutorial - YouTube</title></head><body>
+        body: `<!doctype html><html><head><title>Rust async tutorial - YouTube</title>
+          <style>
+            #full-bleed-container { display: flex; width: 100%; height: 360px; }
+            #player-full-bleed-container { flex: 1 1 0%; position: relative; }
+            #panels-full-bleed-container { width: 400px; flex: 0 0 400px; }
+            #movie_player { position: relative; width: 100%; height: 100%; }
+          </style>
+        </head><body>
           <div id="masthead"><form action="/results"><input name="search_query" value="rust async"></form></div>
-          <ytd-watch-flexy video-id="dQw4w9WgXcQ">
+          <ytd-watch-flexy video-id="dQw4w9WgXcQ" theater squeezeback full-bleed-player>
+            <div id="full-bleed-container">
+              <div id="player-full-bleed-container">
+                <div id="movie_player">
+                  <video class="video-stream html5-main-video" style="position:absolute;left:0;top:0;width:400px;height:225px;"></video>
+                </div>
+              </div>
+              <div id="panels-full-bleed-container"><div id="chat-container"><div id="chat">Chat</div></div></div>
+            </div>
             <div id="columns">
               <div id="primary">
-                <div id="movie_player"><video></video></div>
                 <ytd-watch-metadata><h1>Rust async tutorial</h1></ytd-watch-metadata>
                 <div id="comments"><div id="contents"><div>Comment</div></div></div>
               </div>
               <div id="secondary"><div id="related"><div id="items"><div>Up next</div></div></div></div>
             </div>
           </ytd-watch-flexy>
+          <script>
+            window.addEventListener('resize', () => {
+              const mp = document.getElementById('movie_player');
+              const v = mp && mp.querySelector('video');
+              if (mp && v) {
+                const r = mp.getBoundingClientRect();
+                v.style.width = r.width + 'px';
+                v.style.height = r.height + 'px';
+                v.style.left = '0px';
+              }
+            });
+          </script>
         </body></html>`,
       });
     }
@@ -381,8 +407,14 @@ try {
   await ytPage.goto('https://www.youtube.com/shorts/dQw4w9WgXcQ');
   await ytPage.waitForURL('https://www.youtube.com/watch?v=dQw4w9WgXcQ', { timeout: 10000 });
   await ytPage.waitForFunction(() => document.documentElement.getAttribute('data-focuslock-route') === 'watch');
-  await ytPage.waitForFunction(() => document.querySelectorAll('#secondary, #comments').length === 0);
+  await ytPage.waitForFunction(() => document.querySelectorAll('#secondary, #comments, #panels-full-bleed-container').length === 0);
   assert.equal(await ytPage.locator('#movie_player').isVisible(), true, 'Watch video player remains visible');
+  await ytPage.waitForFunction(() => {
+    const fb = document.querySelector('#full-bleed-container')?.getBoundingClientRect();
+    const pfb = document.querySelector('#player-full-bleed-container')?.getBoundingClientRect();
+    const v = document.querySelector('#movie_player video')?.getBoundingClientRect();
+    return fb && pfb && v && fb.width > 0 && Math.abs(pfb.width - fb.width) <= 2 && Math.abs(v.width - fb.width) <= 2;
+  });
 
   // Positive earned balance lifts restricted mode cleanly and restores removed DOM on reload.
   await worker.evaluate(async () => {
