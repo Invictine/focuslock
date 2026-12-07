@@ -6,31 +6,85 @@
   <meta name="color-scheme" content="dark">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; connect-src 'none'; img-src 'self'; media-src 'self' https://*.googlevideo.com https://video.twimg.com">
   <title>Approved videos · FocusLock</title>
+  <link rel="stylesheet" href="../shared/theme-tokens.css">
   <style>
-    :root { color-scheme: dark; font: 15px/1.5 system-ui, sans-serif; background: #111113; color: #eee9e7; }
+    :root {
+      color-scheme: dark;
+      font-family: "Inter", "Segoe UI", Roboto, system-ui, sans-serif;
+      font-size: 13.5px;
+      line-height: 1.5;
+      background: #09090b;
+      color: #fafafa;
+    }
     * { box-sizing: border-box; }
-    body { margin: 0; padding: 28px 16px; }
-    main { width: min(100%, 720px); margin: 0 auto; }
-    .eyebrow { color: #dfbdb6; font-size: 12px; font-weight: 750; letter-spacing: .09em; text-transform: uppercase; }
-    h1 { margin: 7px 0 4px; font-size: clamp(24px, 5vw, 32px); line-height: 1.2; }
-    .sub, .status, .hint { color: #bbb4b1; }
-    .sub { margin: 0 0 20px; }
-    .panel, .result { background: #1b1a1d; border: 1px solid #353235; border-radius: 14px; padding: 16px; }
+    body { margin: 0; padding: 28px 16px; -webkit-font-smoothing: antialiased; }
+    main { width: min(100%, 700px); margin: 0 auto; }
+    .eyebrow { color: #818cf8; font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 10.5px; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; }
+    h1 { margin: 5px 0 4px; font-size: clamp(22px, 4vw, 28px); line-height: 1.15; letter-spacing: -0.025em; }
+    .sub, .status, .hint { color: #a1a1aa; }
+    .sub { margin: 0 0 16px; font-size: 13px; }
+    .panel, .result {
+      background: #131317;
+      border: 1px solid #23232a;
+      border-radius: 10px;
+      padding: 16px;
+    }
+    .result { border-radius: 8px; padding: 11px 13px; background: #09090b; }
     form { display: flex; gap: 8px; }
-    input { min-width: 0; flex: 1; min-height: 46px; padding: 10px 12px; border: 1px solid #514a4c; border-radius: 10px; background: #09090b; color: inherit; font: inherit; }
-    button { min-height: 44px; padding: 9px 15px; border: 1px solid #514a4c; border-radius: 10px; background: #29272a; color: inherit; font: inherit; font-weight: 650; cursor: pointer; }
-    button.primary { background: #dfbdb6; border-color: #dfbdb6; color: #30201d; }
-    button:disabled { opacity: .5; cursor: not-allowed; }
-    button:focus-visible, input:focus-visible { outline: 2px solid #dfbdb6; outline-offset: 2px; }
-    .status { min-height: 24px; margin: 10px 2px 0; font-size: 13px; }
-    .results { display: grid; gap: 10px; margin-top: 14px; }
+    input {
+      min-width: 0;
+      flex: 1;
+      min-height: 36px;
+      padding: 7px 11px;
+      border: 1px solid #23232a;
+      border-radius: 7px;
+      background: #09090b;
+      color: inherit;
+      font: inherit;
+      font-size: 13px;
+    }
+    input:focus-visible { border-color: #818cf8; }
+    button {
+      min-height: 36px;
+      padding: 0 13px;
+      border: 1px solid #32323d;
+      border-radius: 7px;
+      background: #18181f;
+      color: inherit;
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover:not(:disabled) {
+      border-color: #4b4b59;
+      background: #22222c;
+    }
+    button.primary {
+      background: #fafafa;
+      border-color: transparent;
+      color: #09090b;
+    }
+    button.primary:hover:not(:disabled) {
+      background: #e4e4e7;
+    }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+    button:focus-visible, input:focus-visible { outline: 2px solid #818cf8; outline-offset: 2px; }
+    .status { min-height: 22px; margin: 10px 2px 0; font-size: 12px; }
+    .results { display: grid; gap: 8px; margin-top: 12px; }
     .result { display: flex; align-items: center; gap: 12px; }
-    .result h2 { flex: 1; margin: 0; overflow-wrap: anywhere; font-size: 15px; line-height: 1.4; }
-    video { display: block; width: 100%; max-height: 58vh; margin-top: 14px; border-radius: 12px; background: #000; }
-    .hint { margin-top: 18px; font-size: 12px; }
-    .back { display: inline-block; margin-top: 20px; color: #dfbdb6; text-underline-offset: 3px; }
+    .result h2 { flex: 1; margin: 0; overflow-wrap: anywhere; font-size: 13.5px; line-height: 1.4; }
+    video { display: block; width: 100%; max-height: 58vh; margin-top: 14px; border-radius: 8px; background: #000; }
+    .hint { margin-top: 14px; font-size: 12px; color: #71717a; }
+    .back { display: inline-block; margin-top: 16px; color: #818cf8; font-size: 12.5px; font-weight: 600; text-underline-offset: 3px; }
     [hidden] { display: none !important; }
-    @media (max-width: 520px) { body { padding: 18px 12px; } .panel { padding: 12px; } form { flex-direction: column; } .result { align-items: flex-start; flex-direction: column; } .result button { width: 100%; } }
+    @media (max-width: 520px) {
+      body { padding: 18px 12px; }
+      .panel { padding: 12px; }
+      form { flex-direction: column; }
+      .result { align-items: flex-start; flex-direction: column; }
+      .result button { width: 100%; }
+    }
     @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; } }
   </style>
 </head>

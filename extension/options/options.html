@@ -5,42 +5,38 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>FocusLock account</title>
   <link rel="stylesheet" href="../shared/theme-tokens.css" />
+  <link rel="stylesheet" href="../shared/ui.css" />
   <style>
-    :root { color-scheme: dark; }
-    * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100vh; background: var(--fl-background,#0d0d0f); color: var(--fl-on-surface,#eee9e7); font: 14px var(--fl-font-family,"Segoe UI",Roboto,system-ui,sans-serif); }
-    main { width: min(100% - 32px, 620px); margin: 0 auto; padding: 42px 0 64px; }
-    header { display: flex; align-items: center; gap: 12px; margin-bottom: 28px; }
-    .logo { width: 40px; height: 40px; display: grid; place-items: center; border: 1px solid var(--fl-outline-variant,#353235); border-radius: 12px; color: var(--fl-primary,#dfbdb6); }
-    .logo svg { width: 21px; height: 21px; }
-    h1 { margin: 0; font-size: 21px; letter-spacing: -.03em; }
-    header p { margin: 3px 0 0; color: var(--fl-on-surface-variant,#bbb4b1); font-size: 12px; }
-    .card { padding: 22px; border: 1px solid var(--fl-outline-variant,#353235); border-radius: 18px; background: var(--fl-surface-container,#1b1b1e); }
-    .account-copy { display: flex; gap: 14px; align-items: flex-start; }
-    .account-icon { width: 42px; height: 42px; display: grid; place-items: center; flex: none; border-radius: 12px; background: var(--fl-primary-container,#40302d); color: var(--fl-primary,#dfbdb6); }
-    .account-icon svg { width: 20px; height: 20px; }
+    main { width: min(100% - 32px, 580px); margin: 0 auto; padding: 36px 0 56px; }
+    header { display: flex; align-items: center; gap: 11px; margin-bottom: 18px; }
+    .logo { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 7px; background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%); color: #ffffff; }
+    .logo svg { width: 17px; height: 17px; }
+    h1 { margin: 0; font-size: 18px; letter-spacing: -0.025em; }
+    header p { margin: 2px 0 0; color: #71717a; font-size: 12px; }
+    .card { padding: 18px 20px; border: 1px solid #23232a; border-radius: 10px; background: #131317; }
+    .account-copy { display: flex; gap: 13px; align-items: flex-start; }
+    .account-icon { width: 36px; height: 36px; display: grid; place-items: center; flex: none; border: 1px solid #23232a; border-radius: 8px; background: #09090b; color: #818cf8; }
+    .account-icon svg { width: 17px; height: 17px; }
     .hero-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-    h2 { margin: 0; font-size: 16px; }
-    .d { margin: 6px 0 0; color: var(--fl-on-surface-variant,#bbb4b1); line-height: 1.5; }
-    .badge { display: inline-flex; align-items: center; padding: 4px 9px; border: 1px solid var(--fl-outline-variant,#353235); border-radius: 99px; color: var(--fl-on-surface-variant,#bbb4b1); font-size: 11px; }
-    .badge.good { color: var(--fl-success,#b7cbbb); border-color: var(--fl-success,#b7cbbb); }
-    .account-state { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
-    #accountCloud, .mut { color: var(--fl-on-surface-variant,#bbb4b1); font-size: 12px; }
-    .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 18px; }
-    button { min-height: 40px; padding: 0 14px; border: 1px solid var(--fl-outline-variant,#353235); border-radius: 11px; background: var(--fl-surface-container-high,#232326); color: var(--fl-on-surface,#eee9e7); font: inherit; font-weight: 650; cursor: pointer; }
-    button:hover { border-color: var(--fl-on-surface-variant,#bbb4b1); }
-    button:focus-visible { outline: 2px solid var(--fl-primary,#dfbdb6); outline-offset: 2px; }
-    button:disabled { opacity: .5; cursor: wait; }
-    .primary { background: var(--fl-primary,#dfbdb6); border-color: var(--fl-primary,#dfbdb6); color: var(--fl-on-primary,#30201d); }
-    .error { margin: 14px 0 0; color: var(--fl-error,#f2b2ad); line-height: 1.45; }
-    #accountAuth { width: min(100%,480px); margin: 20px auto 0; }
-    #accountAuth[hidden], [hidden] { display: none !important; }
-    #accountDevicesCard { margin-top: 14px; }
-    #accountDevicesCard > p { margin: 6px 0 12px; }
-    .site-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-top: 1px solid var(--fl-outline-variant,#353235); }
+    h2 { margin: 0; font-size: 15px; }
+    .d { margin: 4px 0 0; color: #a1a1aa; font-size: 12.5px; line-height: 1.5; }
+    .badge { display: inline-flex; align-items: center; padding: 2px 8px; border: 1px solid #23232a; border-radius: 99px; background: #09090b; color: #a1a1aa; font-size: 11px; font-weight: 600; }
+    .badge.good { color: #34d399; border-color: rgba(52, 211, 153, 0.3); background: rgba(16, 185, 129, 0.12); }
+    .account-state { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    #accountCloud, .mut { color: #71717a; font-size: 12px; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+    .actions button { border: 1px solid #32323d; background: #18181f; color: #fafafa; min-height: 34px; padding: 0 13px; border-radius: 7px; font-weight: 600; font-size: 12.5px; cursor: pointer; }
+    .actions button:hover:not(:disabled) { border-color: #4b4b59; background: #22222c; }
+    .actions button.primary { background: #fafafa; border-color: transparent; color: #09090b; }
+    .actions button.primary:hover:not(:disabled) { background: #e4e4e7; }
+    .error { margin: 12px 0 0; padding: 9px 12px; border: 1px solid rgba(244, 63, 94, 0.35); border-radius: 7px; background: rgba(244, 63, 94, 0.13); color: #fecdd3; font-size: 12px; line-height: 1.45; }
+    #accountAuth { width: min(100%, 460px); margin: 16px auto 0; }
+    #accountDevicesCard { margin-top: 12px; }
+    #accountDevicesCard > p { margin: 3px 0 10px; }
+    .site-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid #1b1b22; }
     .site-row strong, .site-row .mut { display: block; }
-    .site-row .mut { margin-top: 3px; }
-    @media (max-width: 520px) { main { padding-top: 24px; } .card { padding: 17px; } }
+    .site-row .mut { margin-top: 2px; }
+    @media (max-width: 520px) { main { padding-top: 24px; } .card { padding: 16px; } }
   </style>
 </head>
 <body>

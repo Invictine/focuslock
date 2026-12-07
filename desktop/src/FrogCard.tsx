@@ -41,9 +41,15 @@ export default function FrogCard({
 
   // Feature off: render compact setup card.
   if (!state.enabled) return <section className="frog-card" aria-label="Eat the Frog setup">
-    <div className="frog-card-head"><div className="frog-card-title"><h2>Eat the Frog</h2><p>{state.emergencyDisabled ? "Emergency exit used · disabled on this PC" : "Choose your essentials before enabling this PC"}</p></div></div>
-    <button type="button" className="frog-open-button" onClick={() => window.dispatchEvent(new Event("focuslock:frog-setup"))}>{state.setupComplete ? "Enable Eat the Frog" : "Set up Eat the Frog"}</button>
-    <p className="frog-hint">Ctrl+Shift+Alt+F12 exits Frog and keeps it disabled until you manually enable it again.</p>
+    <div className="frog-card-head">
+      <div className="frog-card-title">
+        <h2>Eat the Frog</h2>
+        <p>{state.emergencyDisabled ? "Emergency exit used · disabled on this PC" : "Choose your essentials before enabling this PC · Ctrl+Shift+Alt+F12 exits Frog"}</p>
+      </div>
+    </div>
+    <div className="frog-actions">
+      <button type="button" className="frog-open-button" onClick={() => window.dispatchEvent(new Event("focuslock:frog-setup"))}>{state.setupComplete ? "Enable Eat the Frog" : "Set up Eat the Frog"}</button>
+    </div>
   </section>;
 
   const frog = state.frog;

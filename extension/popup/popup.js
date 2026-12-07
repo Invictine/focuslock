@@ -20,6 +20,7 @@ let busy = false;
 let message = '';
 let messageTimer = null;
 let featureBusy = false;
+let lastRenderedMarkup = '';
 
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>'"]/g, (char) => ({
@@ -90,7 +91,7 @@ function render() {
   const showFrog = frog?.enabled === true;
   const frogPercent = frog?.requiredSeconds > 0 ? Math.min(100, Math.round(frog.trackedSeconds / frog.requiredSeconds * 100)) : 0;
 
-  app.innerHTML = `
+  const markup = `
     <header class="topbar">
       <div class="brand"><span class="brand-mark">${icon('lock')}</span><div><strong>FocusLock</strong><small>Website tracking</small></div></div>
       <div class="header-actions">
@@ -145,6 +146,10 @@ function render() {
 
     <footer><button class="text-button" id="settings">Account &amp; sync</button>${signedIn ? '<button class="text-button" id="signout">Sign out</button>' : ''}</footer>
   `;
+
+  if (markup === lastRenderedMarkup) return;
+  lastRenderedMarkup = markup;
+  app.innerHTML = markup;
 
   bindEvents(signedIn);
   if (frogInput) {

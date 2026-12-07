@@ -16,20 +16,20 @@
   justify-items: start;
   box-sizing: border-box;
   align-content: start;
-  gap: 7px;
-  padding: 12px;
+  gap: 8px;
+  padding: 12px 14px;
   border: 1px solid var(--fl-outline-variant, #353235);
   border-radius: 12px;
-  background: var(--fl-surface, #1b1b1e);
+  background: var(--fl-surface-container-low, #141416);
 }
 
 .browser-repair-drag {
   width: 100%;
-  min-height: 23px;
+  min-height: 22px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin: -2px 0 1px;
+  margin: -2px 0 0;
   color: var(--fl-primary, #dfbdb6);
   font-size: 11px;
   font-weight: 700;
@@ -39,7 +39,6 @@
 }
 
 .browser-repair-drag > span {
-  /* Keep the whole header a consistent pointer target for native movement. */
   pointer-events: none;
 }
 
@@ -51,9 +50,9 @@
 
 .browser-repair-card h1 {
   margin: 0;
-  font-size: 18px;
+  font-size: 17px;
   line-height: 1.15;
-  letter-spacing: -.025em;
+  letter-spacing: -0.025em;
 }
 
 .browser-repair-copy {
@@ -70,14 +69,15 @@
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--fl-surface-container-high, #232326);
+  border: 1px solid var(--fl-outline-variant, #353235);
+  border-radius: 9px;
+  background: var(--fl-surface-container-lowest, #09090b);
 }
 
 .browser-repair-countdown strong {
   min-width: 38px;
   color: var(--fl-primary, #dfbdb6);
-  font-size: 22px;
+  font-size: 21px;
   line-height: 1;
   font-variant-numeric: tabular-nums;
   text-align: center;
@@ -98,19 +98,23 @@
 .browser-repair-button {
   width: 100%;
   min-height: 36px;
-  margin-top: 1px;
-  border: 0;
-  border-radius: 10px;
+  margin-top: 2px;
+  border: 1px solid transparent;
+  border-radius: 9px;
   background: var(--fl-primary, #dfbdb6);
-  color: var(--fl-on-primary, #3b2925);
+  color: var(--fl-on-primary, #30201d);
   font: inherit;
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
 }
 
+.browser-repair-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--fl-primary, #dfbdb6) 86%, white);
+}
+
 .browser-repair-button:disabled {
-  opacity: .7;
+  opacity: 0.65;
   cursor: wait;
 }
 
