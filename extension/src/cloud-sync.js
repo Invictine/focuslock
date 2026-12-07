@@ -18,6 +18,11 @@ let metaWriteLock = Promise.resolve();
 let permanentOwnersLock = Promise.resolve();
 let livePolicy;
 let livePolicyArgs;
+let clerkListenerAttached = false;
+
+function sameClerkSession(a, b) {
+  return a?.id && b?.id ? a.id === b.id : a === b;
+}
 
 function policyArgsFor(state) {
   const needsUsage = !state.cloudPolicy
@@ -42,7 +47,14 @@ async function startLivePolicy(handlers, state) {
       },
       fetchToken: async (identity, forceRefreshToken) => {
         await assertIdentity(identity.userId, identity.session);
-        const token = await identity.session.getToken({ template: 'convex', skipCache: forceRefreshToken });
+        let current = await cloudClient();
+        let token = await current.session.getToken({ template: 'convex', skipCache: forceRefreshToken });
+        if (!token && forceRefreshToken) {
+          await current.client?.reload?.();
+          await assertIdentity(identity.userId, identity.session);
+          current = await cloudClient();
+          token = await current.session.getToken({ template: 'convex', skipCache: true });
+        }
         await assertIdentity(identity.userId, identity.session);
         if (!token) throw new Error('Convex authentication token is unavailable');
         return token;
@@ -70,7 +82,10 @@ async function startLivePolicy(handlers, state) {
         if (await identity.isCurrent()) await saveMeta({ lastSyncAt: Date.now(), lastError: '' }, identity.userId);
       },
     });
+  }
+  if (!clerkListenerAttached) {
     const clerk = await cloudClient();
+    clerkListenerAttached = true;
     clerk.addListener?.(() => { void livePolicy.ensure(livePolicyArgs).catch(error => {
       console.warn('[focuslock] live policy account refresh', error?.message || error);
     }); });
@@ -85,7 +100,11 @@ async function ensureLivePolicy(state) {
 }
 
 function livePolicyStatus() {
-  return livePolicy?.status() || { active: false, connected: false, received: false };
+  const status = livePolicy?.status() || { active: false, connected: false, received: false };
+  const healthy = typeof livePolicy?.healthy === 'function'
+    ? livePolicy.healthy()
+    : Boolean(status.active && status.connected && status.received);
+  return { ...status, healthy };
 }
 
 function cloudClient() {
@@ -121,7 +140,7 @@ async function authContext(expectedUserId, expectedSession) {
 
 async function assertIdentity(userId, session) {
   const current = await cloudClient();
-  if (!current.session || !current.user || current.user.id !== userId || current.session !== session) {
+  if (!current.session || !current.user || current.user.id !== userId || !sameClerkSession(current.session, session)) {
     throw new Error('Account or session changed during sync; retrying for the active account');
   }
 }

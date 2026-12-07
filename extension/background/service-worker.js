@@ -27,6 +27,7 @@ let trackingQueue = Promise.resolve();
 let lastCloudRefreshAttemptAt = 0;
 const CLOUD_VERDICT_MAX_AGE_MS = 60 * 1000;
 const ACTIVE_POLICY_MAX_AGE_MS = 60 * 1000;
+const FALLBACK_POLICY_MAX_AGE_MS = 10 * 1000;
 const AI_POLICY_TTL_MS = 15 * 1000;
 let aiPolicyCache = { checkedAt: 0, policy: null, error: '' };
 const aiReviewCache = new Map();
@@ -361,8 +362,7 @@ async function recheckWebsites() {
     const original = page.searchParams.get('url');
     if (!/^https?:\/\//i.test(original || '')) return;
     const v = verdictFor(original, currentState);
-    if ((mode === 'frog' && !v.blocked) || (mode === 'frog' && restrictedSiteForVerdict(original, v, currentState))
-        || (['blacklist', 'daily-limit', 'earned-time'].includes(mode) && (!v.blocked || restrictedSiteForVerdict(original, v, currentState)))) {
+    if (!v.blocked || restrictedSiteForVerdict(original, v, currentState)) {
       mem.lastEnforced.delete(tab.id);
       mem.lastAttempt.delete(tab.id);
       return chrome.tabs.update(tab.id, { url: original });
@@ -833,6 +833,7 @@ async function syncCloud(reason, liveResult) {
     const previousPermanentSites = JSON.stringify(state.permanentSites || []);
     const previousNuke = JSON.stringify(state.cloudNuke || null);
     const previousPolicy = JSON.stringify(state.cloudPolicy || null);
+    const previousPrefs = JSON.stringify(state.cloudPrefs || null);
     state.nukeCommitments = Array.isArray(state.nukeCommitments) ? state.nukeCommitments : [];
     if (state.cloudNuke?.isActive && state.cloudAccountId && state.nukeCommitments.length === 0) {
       state.nukeCommitments.push({ accountId: state.cloudAccountId, startedAt: state.cloudNuke.startedAt });
@@ -919,17 +920,15 @@ async function syncCloud(reason, liveResult) {
       await Store.save(state);
       mem.state = state;
       void self.FocusLockCloud.ensureLivePolicy?.(state).catch(() => {});
-      // A boundary can be added from Android or Windows while the matching
-      // page is already open. Re-check visible tabs as soon as that account
-      // state arrives instead of waiting for the user to navigate again.
+      // A boundary can be added or lifted from Android or Windows while the
+      // matching page or blocked screen is already open. Re-check all tabs
+      // (including blocked.html) as soon as that account state arrives.
       if (previousSites !== JSON.stringify(state.cloudSites) || previousNuke !== JSON.stringify(state.cloudNuke || null)
           || previousPermanentSites !== JSON.stringify(state.permanentSites || [])
           || previousPolicy !== JSON.stringify(state.cloudPolicy || null)
+          || previousPrefs !== JSON.stringify(state.cloudPrefs || null)
           || commitmentWasActive !== strictIsActive(state)) {
-        const tabs = await chrome.tabs.query({});
-        await Promise.allSettled(tabs
-          .filter((tab) => tab.id >= 0 && tab.url && !M.isInternalUrl(tab.url))
-          .map((tab) => enforceTab(tab.id, tab.url)));
+        await recheckWebsites();
       }
     }
     return result;
@@ -946,17 +945,20 @@ async function syncCloud(reason, liveResult) {
 async function refreshCloudBeforeVerdict() {
   const state = await ensureState();
   const live = self.FocusLockCloud.livePolicyStatus?.();
-  if (live?.active) {
+  if (live?.active && live?.connected && live?.received && live?.healthy !== false) {
     // Convex pushes policy changes and reconnects its socket automatically.
-    // A navigation during connection recovery uses the last durable rules.
     return state;
+  }
+  if (live?.active) {
+    void self.FocusLockCloud.ensureLivePolicy?.(state).catch(() => {});
   }
   const now = nowMs();
   const lastSuccess = Number(state.cloudSitesSyncedAt) || 0;
-  // Check on navigation when rules are stale; the query returns only changed
-  // boundaries or preferences. The alarm refreshes idle browser sessions.
+  // Check on navigation when rules are stale or the live stream is unavailable;
+  // the query returns only changed boundaries or preferences.
   const activeShared = hasActiveSharedTarget(state);
-  const maxAge = activeShared ? ACTIVE_POLICY_MAX_AGE_MS : CLOUD_VERDICT_MAX_AGE_MS;
+  const maxAge = live?.active ? FALLBACK_POLICY_MAX_AGE_MS
+    : (activeShared ? ACTIVE_POLICY_MAX_AGE_MS : CLOUD_VERDICT_MAX_AGE_MS);
   if (now - Math.max(lastSuccess, lastCloudRefreshAttemptAt) < maxAge) return state;
   lastCloudRefreshAttemptAt = now;
   await syncCloud(activeShared ? 'active' : 'navigation');

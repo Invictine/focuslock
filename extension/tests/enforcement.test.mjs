@@ -422,4 +422,45 @@ await handlers.updated(42, { status: 'loading', url: 'https://www.youtube.com/wa
 assert.equal(tabUpdates.length, 1);
 assert.match(tabUpdates[0].url, /blocked\/blocked\.html/);
 
+// Unblocking sites via live policy or fallback sync restores blocked.html tabs and
+// notifies open restricted X tabs, and an unhealthy live stream falls back to HTTP sync.
+tabUpdates.length = 0;
+const tabMessages = [];
+chrome.tabs.sendMessage = async (tabId, msg) => { tabMessages.push({ tabId, msg }); };
+const igOriginal = 'https://www.instagram.com/direct/inbox/';
+const igBlockedUrl = `chrome-extension://focuslock-test/blocked/blocked.html?url=${encodeURIComponent(igOriginal)}&list=${encodeURIComponent('Leisure time used')}&mode=earned-time&reason=manual`;
+activeTabs = [
+  { id: 50, url: igBlockedUrl, active: false },
+  { id: 51, url: 'https://x.com/home', active: true },
+];
+await resetState({
+  ...fundedState,
+  lists: [],
+  cloudSites: [
+    { domain: 'instagram.com', isBlocked: true },
+    { domain: 'x.com', isBlocked: true },
+  ],
+  cloudPolicy: { state: { creditBalanceSeconds: 0, lastResetDate: '2026-09-27' }, groups: [], limits: [], schedules: [] },
+});
+context.self.FocusLockCloud.livePolicyStatus = () => ({ active: true, connected: false, received: false, healthy: false });
+let fallbackSyncCalls = 0;
+context.self.FocusLockCloud.syncUsage = async () => {
+  fallbackSyncCalls++;
+  return {
+    ok: true, signedIn: true,
+    sites: [{ domain: 'instagram.com', isBlocked: false }, { domain: 'x.com', isBlocked: false }],
+  };
+};
+vm.runInContext('lastCloudRefreshAttemptAt = 0; mem.state.cloudSitesSyncedAt = 0', context);
+await vm.runInContext('refreshCloudBeforeVerdict()', context);
+assert.equal(fallbackSyncCalls, 1, 'Unhealthy live stream triggers fallback HTTP sync');
+assert.equal(tabUpdates.some(u => u.tabId === 50 && u.url === igOriginal), true,
+  'Unblocked Instagram tab leaves blocked.html for its original URL');
+assert.equal(tabMessages.some(m => m.tabId === 51 && m.msg?.type === 'focuslockStateChanged'), true,
+  'Unblocked X tab is notified to drop DOM neutering');
+const xAfterUnblock = await send({ type: 'verdict', url: 'https://x.com/home' },
+  { id: 'focuslock-test', tab: { id: 51 }, url: 'https://x.com/home' });
+assert.equal(xAfterUnblock.blocked, false);
+assert.equal(xAfterUnblock.restrictedSite, '');
+
 console.log('extension enforcement regression tests passed');

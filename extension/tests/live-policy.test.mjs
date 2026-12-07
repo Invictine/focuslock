@@ -88,3 +88,40 @@ test('identity preparation failure permits a successful retry', async () => {
     onIdentityChange: async () => { if (++attempts === 1) throw new Error('prepare'); }, onError: () => {}, onPolicy: () => {} });
   await c.ensure({ day: 'a' }); assert.equal(clients, 0); await c.ensure({ day: 'a' }); assert.equal(clients, 1);
 });
+
+test('auth or query errors mark subscription unhealthy and allow ensure() to rebuild it', async () => {
+  const h = harness();
+  await h.controller.ensure({ day: 'a' });
+  h.states[0]({ isWebSocketConnected: true });
+  h.updates[0].cb({ sites: [] });
+  await settle();
+  assert.equal(h.controller.healthy(), true);
+
+  // Query error marks the controller unhealthy without clearing active, so ensure() rebuilds.
+  h.updates[0].err(new Error('Not authenticated'));
+  assert.equal(h.controller.status().active, true);
+  assert.equal(h.controller.healthy(), false);
+  const firstClient = h.client;
+  await h.controller.ensure({ day: 'a' });
+  assert.equal(firstClient.closed, true);
+  assert.equal(h.updates.length, 2);
+
+  h.states[1]({ isWebSocketConnected: true });
+  h.updates[1].cb({ sites: [] });
+  await settle();
+  assert.equal(h.controller.healthy(), true);
+});
+
+test('refreshed session objects with the same session id reuse the healthy subscription', async () => {
+  let ident = { userId: 'u1', session: { id: 'sess_1' } };
+  let clients = 0;
+  const c = createLivePolicyController({
+    url: 'x', query: 'q', readIdentity: async () => ident,
+    createClient: () => { clients += 1; return { setAuth() {}, onUpdate() { return () => {}; }, subscribeToConnectionState(cb) { cb({ isWebSocketConnected: true }); return () => {}; } }; },
+    onPolicy: () => {},
+  });
+  await c.ensure({ day: 'a' });
+  ident = { userId: 'u1', session: { id: 'sess_1' } };
+  await c.ensure({ day: 'a' });
+  assert.equal(clients, 1);
+});
