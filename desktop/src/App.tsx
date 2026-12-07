@@ -37,6 +37,11 @@ import { configureDesktopFrog, useNativeFrogPolicy } from "./frogNative";
 import { VoidLauncherBridge } from "./voidLauncher";
 import ApprovalUnlockPanel from "./ApprovalUnlockPanel";
 import { useStrictActive } from "./useStrictActive";
+import {
+  applyAutoMergeToGroups,
+  findAutoMergeSuggestions,
+  type AutoMergeSuggestion,
+} from "./autoMerge";
 import { useStrictUninstallGuard } from "./strictUninstall";
 import { MAX_STRICT_HOURS, STRICT_HOUR_OPTIONS, strictDurationLabel, strictEndError } from "./strictTiming";
 import { assertStrictSettingChange, isStrictSettingsLocked } from "./strictSettings";
@@ -1335,6 +1340,24 @@ function DesktopApp() {
     records: history?.records ?? [],
     sessions: history?.sessions ?? [],
   } : undefined, [configuration, nativeState, history]);
+  const boundaryDashboard: any = useMemo(
+    () => (configuration && nativeState !== undefined ? configuration : undefined),
+    [configuration, nativeState !== undefined],
+  );
+  const stableNativeUsageRef = useRef<{ sig: string; value: NativeUsage[] }>({
+    sig: "",
+    value: EMPTY_USAGE,
+  });
+  const stableNativeUsage = useMemo(() => {
+    const raw = snapshot?.usage;
+    if (!raw?.length) return EMPTY_USAGE;
+    const sig = JSON.stringify(raw);
+    if (sig === stableNativeUsageRef.current.sig) {
+      return stableNativeUsageRef.current.value;
+    }
+    stableNativeUsageRef.current = { sig, value: raw };
+    return raw;
+  }, [snapshot]);
   // Device-local permanent blocks (Rust `permanent_targets`). Root state so the
   // Permalock page and the Boundaries page render the same enforcement truth:
   // Rust unions this list back into every set_blocked_targets payload, so the
@@ -2424,11 +2447,12 @@ function DesktopApp() {
           />
         ) : tab === "boundaries" ? (
           <BoundariesPage
-            dashboard={dashboard}
-            snapshot={snapshot}
+            dashboard={boundaryDashboard}
+            nativeUsage={stableNativeUsage}
             usage={usage}
             todayUsage={todayUsage}
             todayKey={todayKey}
+            accountKey={accountKey}
             boundariesLock={boundariesLock}
             knownTargets={knownTargets}
             frog={frogLock}
@@ -4101,12 +4125,183 @@ function groupForSave(group: TargetGroup) {
   };
 }
 
-function BoundariesPage({
+function loadAutoMergeEnabled(storageKey: string): boolean {
+  try {
+    return window.localStorage.getItem(storageKey) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function loadDismissedAutoMerges(storageKey: string): Set<string> {
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+const BoundaryAppRowItem = memo(function BoundaryAppRowItem({
+  row,
+  selectMode,
+  picked,
+  ownerName,
+  strictActive,
+  onToggleSelect,
+  onToggleApp,
+}: {
+  row: BoundaryAppRow;
+  selectMode: boolean;
+  picked: boolean;
+  ownerName?: string;
+  strictActive: boolean;
+  onToggleSelect: (row: BoundaryAppRow) => void;
+  onToggleApp: (row: BoundaryAppRow) => void;
+}) {
+  return (
+    <article className={`boundary-row ${selectMode ? "selecting" : ""}`}>
+      {selectMode && (
+        <button
+          type="button"
+          className={`pick-box ${picked ? "selected" : ""}`}
+          aria-pressed={picked}
+          disabled={Boolean(ownerName)}
+          title={
+            ownerName
+              ? `Already in ${ownerName} — remove it there first`
+              : `Select ${row.name} for merging`
+          }
+          aria-label={`Select ${row.name} for merging`}
+          onClick={() => onToggleSelect(row)}
+        >
+          <Icon name="check" size={14} />
+        </button>
+      )}
+      <span className="letter-icon">
+        {row.name.charAt(0).toUpperCase()}
+      </span>
+      <div>
+        <strong>{row.name}</strong>
+        <p>
+          <span className="category-label">{row.category}</span> ·{" "}
+          {row.minutes > 0 ? `${row.minutes} min today` : "No time today"} ·{" "}
+          {row.source === "windows"
+            ? "Observed on this PC"
+            : "Synced from Android"}
+        </p>
+      </div>
+      {row.permanent && <span className="permanent-badge">Permanent</span>}
+      <button
+        type="button"
+        className={`switch ${row.isBlocked ? "on" : ""} ${row.permanent ? "permanent" : ""}`}
+        disabled={strictActive && row.isBlocked}
+        aria-disabled={row.permanent || undefined}
+        title={
+          row.permanent
+            ? "Permanent blocks cannot be removed in FocusLock."
+            : undefined
+        }
+        onClick={() => onToggleApp(row)}
+        aria-label={
+          row.permanent
+            ? `${row.name} is permanently blocked`
+            : `${row.isBlocked ? "Allow" : "Block"} ${row.name}`
+        }
+      >
+        <span />
+      </button>
+    </article>
+  );
+});
+
+const BoundarySiteRowItem = memo(function BoundarySiteRowItem({
+  site,
+  minutesSeconds,
+  selectMode,
+  picked,
+  ownerName,
+  strictActive,
+  onToggleSelect,
+  onDeleteSite,
+  onToggleSite,
+}: {
+  site: SiteItem;
+  minutesSeconds: number;
+  selectMode: boolean;
+  picked: boolean;
+  ownerName?: string;
+  strictActive: boolean;
+  onToggleSelect: (site: SiteItem) => void;
+  onDeleteSite: (site: SiteItem) => void;
+  onToggleSite: (site: SiteItem) => void;
+}) {
+  return (
+    <article className={`boundary-row ${selectMode ? "selecting" : ""}`}>
+      {selectMode && (
+        <button
+          type="button"
+          className={`pick-box ${picked ? "selected" : ""}`}
+          aria-pressed={picked}
+          disabled={Boolean(ownerName)}
+          title={
+            ownerName
+              ? `Already in ${ownerName} — remove it there first`
+              : `Select ${site.domain} for merging`
+          }
+          aria-label={`Select ${site.domain} for merging`}
+          onClick={() => onToggleSelect(site)}
+        >
+          <Icon name="check" size={14} />
+        </button>
+      )}
+      <span className="letter-icon">
+        {(site.displayName || site.domain).charAt(0).toUpperCase()}
+      </span>
+      <div>
+        <strong>{site.displayName || site.domain}</strong>
+        <p>
+          <span className="category-label">{site.permanent ? "Permanent" : site.category}</span> ·{" "}
+          {site.domain}
+          {minutesSeconds > 0
+            ? ` · ${Math.round(minutesSeconds / 60)} min today`
+            : ""}
+        </p>
+      </div>
+      {site.isCustom && !site.permanent && (
+        <button
+          type="button"
+          className="site-delete"
+          disabled={strictActive}
+          onClick={() => onDeleteSite(site)}
+          aria-label={`Remove ${site.domain}`}
+        >
+          ×
+        </button>
+      )}
+      <button
+        type="button"
+        className={`switch ${site.isBlocked ? "on" : ""} ${site.permanent ? "permanent" : ""}`}
+        disabled={(strictActive && site.isBlocked) || site.permanent}
+        onClick={() => onToggleSite(site)}
+        aria-label={`${site.isBlocked ? "Allow" : "Block"} ${site.domain}`}
+      >
+        <span />
+      </button>
+    </article>
+  );
+});
+
+const BoundariesPage = memo(function BoundariesPage({
   dashboard,
   snapshot,
+  nativeUsage: nativeUsageProp,
   usage,
   todayUsage,
   todayKey,
+  accountKey,
   boundariesLock = false,
   knownTargets,
   frog,
@@ -4126,14 +4321,36 @@ function BoundariesPage({
       .map((target: any) => [normalizeSiteKey(target.targetKey), String(target.targetLabel || target.targetKey)] as const)
       .filter(([key]: [string, string]) => Boolean(key)),
   ), [dashboard?.permanentBlocks]);
+
+  // Optimistic overrides eliminate global row dimming and wait-before-flip jank
+  // when toggling switches or deleting sites.
+  const [optimisticApps, setOptimisticApps] = useState<Record<string, boolean>>({});
+  const optimisticAppsRef = useRef(optimisticApps);
+  optimisticAppsRef.current = optimisticApps;
+  const inFlightAppKeysRef = useRef(new Map<string, number>());
+  const appWriteQueueRef = useRef(Promise.resolve());
+
+  const [optimisticSites, setOptimisticSites] = useState<Record<string, boolean>>({});
+  const optimisticSitesRef = useRef(optimisticSites);
+  optimisticSitesRef.current = optimisticSites;
+  const [optimisticDeletedSites, setOptimisticDeletedSites] = useState<Record<string, boolean>>({});
+  const inFlightSiteKeysRef = useRef(new Map<string, number>());
+  const siteWriteQueueRef = useRef(Promise.resolve());
+
+  const serverAppsRef = useRef(apps);
+  serverAppsRef.current = apps;
+
   const sites: SiteItem[] = useMemo(() => {
     const rows = new Map<string, SiteItem>();
     (dashboard?.sites || []).forEach((site: SiteItem) => {
       const key = normalizeSiteKey(site.domain);
+      if (optimisticDeletedSites[key]) return;
       const accountLabel = permanentWebsites.get(key);
-      rows.set(key, accountLabel
+      const base = accountLabel
         ? { ...site, displayName: site.displayName || accountLabel, isBlocked: true, permanent: true }
-        : site);
+        : site;
+      const hasOverride = !base.permanent && Object.prototype.hasOwnProperty.call(optimisticSites, key);
+      rows.set(key, hasOverride ? { ...base, isBlocked: optimisticSites[key] } : base);
     });
     for (const [domain, displayName] of permanentWebsites) {
       if (!rows.has(domain)) {
@@ -4147,8 +4364,12 @@ function BoundariesPage({
         });
       }
     }
-    return [...rows.values()];
-  }, [dashboard?.sites, permanentWebsites]);
+    return [...rows.values()].sort((a, b) => {
+      const left = (a.displayName || a.domain).toLowerCase();
+      const right = (b.displayName || b.domain).toLowerCase();
+      return left.localeCompare(right) || a.domain.localeCompare(b.domain);
+    });
+  }, [dashboard?.sites, permanentWebsites, optimisticSites, optimisticDeletedSites]);
   const strictActive = useStrictActive(Boolean(dashboard?.prefs?.strictMode), dashboard?.prefs?.strictEndsAt);
   // Full group list (editable source of truth). The range summary below only
   // supplies tracked seconds; listGroups keeps groups that have zero usage.
@@ -4163,16 +4384,15 @@ function BoundariesPage({
   const [debouncedQ, setDebouncedQ] = useState("");
   const [category, setCategory] = useState("All");
   const [showSystem, setShowSystem] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [dialogBusy, setDialogBusy] = useState(false);
+  const [groupBusy, setGroupBusy] = useState(false);
+  const [toast, setToast] = useState<{ text: string; tone?: "info" | "warn" } | null>(null);
   const [showAddSite, setShowAddSite] = useState(false);
   const [siteInput, setSiteInput] = useState("");
   const [siteError, setSiteError] = useState<string | null>(null);
-  // Groups: draft dialog (create when groupId is null), merge multi-select and
-  // the non-blocking LWW notice.
+  // Groups: draft dialog (create when groupId is null) and merge multi-select.
   const [groupDraft, setGroupDraft] = useState<GroupDraft | null>(null);
   const [groupError, setGroupError] = useState<string | null>(null);
-  const [groupNotice, setGroupNotice] = useState<string | null>(null);
   const [pickerQuery, setPickerQuery] = useState("");
   const [selectMode, setSelectMode] = useState(false);
   const [selectedMembers, setSelectedMembers] = useState<TargetGroupMember[]>([]);
@@ -4181,6 +4401,96 @@ function BoundariesPage({
   const [manualKey, setManualKey] = useState("");
   // Context line for a draft opened via the Focus page's "Merge…" action.
   const [mergeNote, setMergeNote] = useState<string | null>(null);
+
+  const autoMergePrefKey = accountKey
+    ? `focuslock.automerge.enabled:${accountKey}`
+    : "focuslock.automerge.enabled";
+  const dismissedStorageKey = accountKey
+    ? `focuslock.automerge.dismissed:${accountKey}`
+    : "focuslock.automerge.dismissed";
+  const [autoMergeEnabled, setAutoMergeEnabled] = useState(() =>
+    loadAutoMergeEnabled(autoMergePrefKey),
+  );
+  const [dismissedSignatures, setDismissedSignatures] = useState<Set<string>>(() =>
+    loadDismissedAutoMerges(dismissedStorageKey),
+  );
+  const lastAutoMergedSigRef = useRef("");
+
+  useEffect(() => {
+    setAutoMergeEnabled(loadAutoMergeEnabled(autoMergePrefKey));
+  }, [autoMergePrefKey]);
+
+  useEffect(() => {
+    setDismissedSignatures(loadDismissedAutoMerges(dismissedStorageKey));
+  }, [dismissedStorageKey]);
+
+  const showNotice = useCallback((text: string, tone: "info" | "warn" = "info") => {
+    setToast({ text, tone });
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const id = window.setTimeout(() => setToast(null), 4500);
+    return () => window.clearTimeout(id);
+  }, [toast]);
+
+  // Clear optimistic app overrides once Convex pushes the matching state.
+  useEffect(() => {
+    setOptimisticApps((current) => {
+      const keys = Object.keys(current);
+      if (!keys.length) return current;
+      const serverByKey = new Map(
+        apps.map((a) => [a.packageName, a.isBlocked] as const),
+      );
+      let changed = false;
+      const next = { ...current };
+      for (const key of keys) {
+        if ((inFlightAppKeysRef.current.get(key) || 0) > 0) continue;
+        if (serverByKey.get(key) === next[key]) {
+          delete next[key];
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+  }, [apps]);
+
+  // Clear optimistic site overrides once Convex pushes the matching state.
+  useEffect(() => {
+    const rawSites: SiteItem[] = dashboard?.sites || [];
+    setOptimisticSites((current) => {
+      const keys = Object.keys(current);
+      if (!keys.length) return current;
+      const serverByKey = new Map(
+        rawSites.map((s) => [normalizeSiteKey(s.domain), s.isBlocked] as const),
+      );
+      let changed = false;
+      const next = { ...current };
+      for (const key of keys) {
+        if ((inFlightSiteKeysRef.current.get(key) || 0) > 0) continue;
+        if (serverByKey.get(key) === next[key]) {
+          delete next[key];
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+    setOptimisticDeletedSites((current) => {
+      const keys = Object.keys(current);
+      if (!keys.length) return current;
+      const serverKeys = new Set(rawSites.map((s) => normalizeSiteKey(s.domain)));
+      let changed = false;
+      const next = { ...current };
+      for (const key of keys) {
+        if ((inFlightSiteKeysRef.current.get(key) || 0) > 0) continue;
+        if (!serverKeys.has(key)) {
+          delete next[key];
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+  }, [dashboard?.sites]);
 
   const selectionKeys = useMemo(
     () => new Set(selectedMembers.map(memberKeyOf)),
@@ -4254,10 +4564,49 @@ function BoundariesPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialDraftMembers, mergeSourceLabel, onInitialDraftConsumed]);
 
+  function rememberDismissedSignatures(signatures: string[]) {
+    if (!signatures.length) return;
+    setDismissedSignatures((current) => {
+      const next = new Set(current);
+      signatures.forEach((sig) => next.add(sig));
+      try {
+        window.localStorage.setItem(
+          dismissedStorageKey,
+          JSON.stringify([...next]),
+        );
+      } catch {
+        // Ignore localStorage quota/private mode errors.
+      }
+      return next;
+    });
+  }
+
+  function dismissAutoMerge(suggestion: AutoMergeSuggestion) {
+    rememberDismissedSignatures([suggestion.signature]);
+    showNotice(`Dismissed ${suggestion.name} auto-merge suggestion.`);
+  }
+
+  function toggleAutoMergeEnabled() {
+    setAutoMergeEnabled((current) => {
+      const next = !current;
+      try {
+        window.localStorage.setItem(autoMergePrefKey, next ? "1" : "0");
+      } catch {
+        // Ignore storage failures.
+      }
+      if (!next) {
+        showNotice("Automatic matching paused.");
+      } else if (!autoMergeSuggestions.length) {
+        showNotice("Auto-merge enabled — new matching apps and sites will merge automatically.");
+      }
+      return next;
+    });
+  }
+
   // Full-replace save: always send the whole list with a fresh updatedAt.
   async function persistGroups(next: TargetGroup[], message: string) {
     if (!guardUnlock(false)) return;
-    setBusy(true);
+    setGroupBusy(true);
     setGroupError(null);
     try {
       const result = (await saveGroups({
@@ -4267,18 +4616,32 @@ function BoundariesPage({
       if (result && result.applied === false) {
         // Another device wrote newer data. listGroups is reactive, so the list
         // has already reloaded — surface it without blocking.
-        setGroupNotice("Updated on another device — reloaded.");
+        showNotice("Updated on another device — reloaded.", "warn");
         setGroupDraft(null);
         return;
       }
-      setGroupNotice(message);
+      showNotice(message);
       setGroupDraft(null);
       setSelectedMembers([]);
     } catch (e) {
       setGroupError(`Couldn't save groups: ${String(e)}`);
+      showNotice(`Couldn't save groups: ${String(e)}`, "warn");
     } finally {
-      setBusy(false);
+      setGroupBusy(false);
     }
+  }
+
+  async function applyAutoMerges(targets: AutoMergeSuggestion[]) {
+    if (!targets.length || groupBusy || strictActive) return;
+    const next = applyAutoMergeToGroups(groups, targets);
+    if (next.length === groups.length && next.every((g, i) => g.members.length === groups[i].members.length)) {
+      return;
+    }
+    const label =
+      targets.length === 1
+        ? `Auto-merged ${targets[0].name}.`
+        : `Auto-merged ${targets.length} matching groups.`;
+    await persistGroups(next, label);
   }
 
   async function submitGroup() {
@@ -4334,6 +4697,14 @@ function BoundariesPage({
   }
 
   function deleteGroup(group: TargetGroup) {
+    // Remember if this deleted group matched a service so Auto-merge won't resurrect it.
+    const matchingSuggestions = findAutoMergeSuggestions({
+      candidates: group.members || [],
+      groups: [],
+    });
+    if (matchingSuggestions.length) {
+      rememberDismissedSignatures(matchingSuggestions.map((s) => s.signature));
+    }
     void persistGroups(
       groups.filter((item) => item.groupId !== group.groupId),
       `Deleted ${group.name}.`,
@@ -4389,10 +4760,7 @@ function BoundariesPage({
     return () => window.clearTimeout(id);
   }, [q]);
 
-  // Only the usage array — not the whole snapshot object (which also carries
-  // the per-sample "current" observation) — feeds the rows, so memo identities
-  // stay stable while tracking is idle.
-  const nativeUsage: NativeUsage[] = snapshot?.usage || EMPTY_USAGE;
+  const nativeUsage: NativeUsage[] = nativeUsageProp ?? snapshot?.usage ?? EMPTY_USAGE;
 
   const permanentSet = useMemo(
     () =>
@@ -4459,16 +4827,21 @@ function BoundariesPage({
     const rows = [...byKey.values()];
     rows.forEach((row) => {
       const normKey = targetKeyFor("app", row.key);
-      if (!normKey || !permanentSet.has(normKey)) return;
-      // Rust unions permanent ids back into every payload, so the row must
-      // never render as removable: that would contradict enforcement.
-      row.isBlocked = true;
-      row.permanent = true;
+      if (normKey && permanentSet.has(normKey)) {
+        // Rust unions permanent ids back into every payload, so the row must
+        // never render as removable: that would contradict enforcement.
+        row.isBlocked = true;
+        row.permanent = true;
+        return;
+      }
+      if (Object.prototype.hasOwnProperty.call(optimisticApps, row.key)) {
+        row.isBlocked = optimisticApps[row.key];
+      }
     });
     return rows.sort((a, b) =>
       a.name.toLowerCase().localeCompare(b.name.toLowerCase()),
     );
-  }, [apps, nativeUsage, permanentSet, todayKey]);
+  }, [apps, nativeUsage, permanentSet, todayKey, optimisticApps]);
 
   const siteMinutes = useMemo(() => {
     const today = todayKey || localDate();
@@ -4518,8 +4891,14 @@ function BoundariesPage({
     });
   }, [sites, debouncedQ, category]);
 
-  const blockedAppCount = appRows.filter((row) => row.isBlocked).length;
-  const blockedSiteCount = sites.filter((site) => site.isBlocked).length;
+  const blockedAppCount = useMemo(
+    () => appRows.filter((row) => row.isBlocked).length,
+    [appRows],
+  );
+  const blockedSiteCount = useMemo(
+    () => sites.filter((site) => site.isBlocked).length,
+    [sites],
+  );
 
   // Picker candidates: every known target from every device (server, all-time)
   // seeded first so remote-only targets carry device provenance, then
@@ -4535,6 +4914,27 @@ function BoundariesPage({
       }),
     [knownTargets, appRows, sites, usage, groupDraft?.members],
   );
+
+  const autoMergeSuggestions = useMemo(
+    () =>
+      findAutoMergeSuggestions({
+        candidates: groupCandidates,
+        groups,
+        dismissedSignatures,
+      }),
+    [groupCandidates, groups, dismissedSignatures],
+  );
+
+  useEffect(() => {
+    if (!autoMergeEnabled || strictActive || groupBusy || !autoMergeSuggestions.length) {
+      return;
+    }
+    const batchSig = autoMergeSuggestions.map((s) => s.signature).join("|");
+    if (batchSig === lastAutoMergedSigRef.current) return;
+    lastAutoMergedSigRef.current = batchSig;
+    void applyAutoMerges(autoMergeSuggestions);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoMergeEnabled, strictActive, groupBusy, autoMergeSuggestions]);
 
   const pickerCandidates = useMemo(() => {
     const needle = pickerQuery.trim().toLowerCase();
@@ -4563,16 +4963,19 @@ function BoundariesPage({
     setQ("");
     setDebouncedQ("");
     setCategory("All");
-    setNotice(null);
+    setToast(null);
   }
 
   // Strict Mode freezes boundary weakening, while still allowing new protections.
   // Boundaries Lock has the same removal/unblocking restriction when ON.
   function guardUnlock(isUnblocking: boolean): boolean {
     if ((strictActive || boundariesLock) && isUnblocking) {
-      setNotice(strictActive
-        ? "Strict Mode lets you add protections, but existing boundaries stay blocked until the commitment ends."
-        : "Boundaries Lock is ON — turn it off in Settings to change this.");
+      showNotice(
+        strictActive
+          ? "Strict Mode lets you add protections, but existing boundaries stay blocked until the commitment ends."
+          : "Boundaries Lock is ON — turn it off in Settings to change this.",
+        "warn",
+      );
       return false;
     }
     return true;
@@ -4592,94 +4995,227 @@ function BoundariesPage({
       },
       groups,
       summary: todayUsage,
-      usage: snapshot?.usage || EMPTY_USAGE,
+      usage: nativeUsage,
       frog,
       permanentAppIds: permanentTargets,
     });
     await invoke("set_blocked_targets", { targets, reasons }).catch(() => undefined);
   }
 
-  async function persistApps(toggled: BoundaryAppRow[], nextApps: BoundaryAppRow[], message: string) {
-    if (!guardUnlock(false)) return;
-    setBusy(true);
-    try {
-      // Upload only server-known rows plus the toggled targets so observed-only
-      // Windows apps are never persisted as isBlocked:false (list pollution).
-      const result = await saveApps({
-        apps: serverAppsForUpload(apps, toAppItems(toggled)),
-        updatedAt: Date.now(),
+  function persistApps(toggled: BoundaryAppRow[], nextApps: BoundaryAppRow[], message: string) {
+    if (!guardUnlock(false)) return Promise.resolve();
+    const touchedKeys = toggled.map((row) => row.key);
+    setOptimisticApps((current) => {
+      const next = { ...current };
+      toggled.forEach((row) => {
+        next[row.key] = row.isBlocked;
       });
-      if (result?.applied === false) throw new Error("Another device updated your app boundaries. Reload and retry.");
-      await applyNative(nextApps, sites);
-      setNotice(message);
-    } catch (e) {
-      setNotice(`Couldn't save changes: ${String(e)}`);
-    } finally {
-      setBusy(false);
-    }
+      return next;
+    });
+    touchedKeys.forEach((key) => {
+      inFlightAppKeysRef.current.set(
+        key,
+        (inFlightAppKeysRef.current.get(key) || 0) + 1,
+      );
+    });
+    showNotice(message);
+
+    const job = appWriteQueueRef.current.then(async () => {
+      try {
+        // Merge any concurrent optimistic overrides into the upload payload so
+        // rapid clicks on different apps never clobber an earlier pending click.
+        const latestOverrides = optimisticAppsRef.current;
+        const effectiveToggled = toggled.map((row) => ({
+          ...row,
+          isBlocked: Object.prototype.hasOwnProperty.call(latestOverrides, row.key)
+            ? latestOverrides[row.key]
+            : row.isBlocked,
+        }));
+        const extraPending = nextApps
+          .filter(
+            (row) =>
+              !row.permanent &&
+              Object.prototype.hasOwnProperty.call(latestOverrides, row.key) &&
+              !toggled.some((item) => item.key === row.key),
+          )
+          .map((row) => ({ ...row, isBlocked: latestOverrides[row.key] }));
+        const result = await saveApps({
+          apps: serverAppsForUpload(serverAppsRef.current, [
+            ...toAppItems(extraPending),
+            ...toAppItems(effectiveToggled),
+          ]),
+          updatedAt: Date.now(),
+        });
+        if (result?.applied === false) {
+          throw new Error("Another device updated your app boundaries. Reload and retry.");
+        }
+        await applyNative(nextApps, sites);
+      } catch (e) {
+        setOptimisticApps((current) => {
+          const next = { ...current };
+          touchedKeys.forEach((key) => {
+            if ((inFlightAppKeysRef.current.get(key) || 0) <= 1) {
+              delete next[key];
+            }
+          });
+          return next;
+        });
+        showNotice(`Couldn't save changes: ${String(e)}`, "warn");
+      } finally {
+        touchedKeys.forEach((key) => {
+          const count = (inFlightAppKeysRef.current.get(key) || 1) - 1;
+          if (count <= 0) inFlightAppKeysRef.current.delete(key);
+          else inFlightAppKeysRef.current.set(key, count);
+        });
+      }
+    });
+    appWriteQueueRef.current = job;
+    return job;
   }
 
-  async function persistSites(nextSites: SiteItem[], message: string) {
-    if (!guardUnlock(false)) return;
-    setBusy(true);
-    try {
-      const saveableSites = nextSites.filter((site) => !site.accountPermanent);
-      const removed = sites.some((site) => !site.accountPermanent && !nextSites.some((next) => next.domain === site.domain));
-      const results = removed
-        ? [await saveSites({ sites: saveableSites.map(stripSite), updatedAt: Date.now() })]
-        : await Promise.all(saveableSites.filter((next) => {
-            const previous = sites.find((site) => site.domain === next.domain);
-            return !previous || previous.isBlocked !== next.isBlocked;
-          }).map((site) => saveSite({ domain: site.domain, displayName: site.displayName,
-            category: site.category, isBlocked: site.isBlocked, updatedAt: Date.now() })));
-      if (results.some((result) => result?.applied === false)) throw new Error("Another device updated your websites. Reload and retry.");
-      await applyNative(appRows, nextSites);
-      setNotice(message);
-    } catch (e) {
-      setNotice(`Couldn't save changes: ${String(e)}`);
-    } finally {
-      setBusy(false);
+  function persistSites(
+    changedSites: SiteItem[],
+    nextSites: SiteItem[],
+    message: string,
+    removedDomains: string[] = [],
+  ) {
+    if (!guardUnlock(false)) return Promise.resolve();
+    const touchedKeys = [
+      ...changedSites.map((s) => normalizeSiteKey(s.domain)),
+      ...removedDomains.map(normalizeSiteKey),
+    ];
+    if (changedSites.length) {
+      setOptimisticSites((current) => {
+        const next = { ...current };
+        changedSites.forEach((site) => {
+          next[normalizeSiteKey(site.domain)] = site.isBlocked;
+        });
+        return next;
+      });
     }
+    if (removedDomains.length) {
+      setOptimisticDeletedSites((current) => {
+        const next = { ...current };
+        removedDomains.forEach((domain) => {
+          next[normalizeSiteKey(domain)] = true;
+        });
+        return next;
+      });
+    }
+    touchedKeys.forEach((key) => {
+      inFlightSiteKeysRef.current.set(
+        key,
+        (inFlightSiteKeysRef.current.get(key) || 0) + 1,
+      );
+    });
+    showNotice(message);
+
+    const job = siteWriteQueueRef.current.then(async () => {
+      try {
+        const saveableSites = nextSites.filter((site) => !site.accountPermanent);
+        const results = removedDomains.length
+          ? [await saveSites({ sites: saveableSites.map(stripSite), updatedAt: Date.now() })]
+          : await Promise.all(
+              changedSites
+                .filter((site) => !site.accountPermanent)
+                .map((site) =>
+                  saveSite({
+                    domain: site.domain,
+                    displayName: site.displayName,
+                    category: site.category,
+                    isBlocked: site.isBlocked,
+                    updatedAt: Date.now(),
+                  }),
+                ),
+            );
+        if (results.some((result) => result?.applied === false)) {
+          throw new Error("Another device updated your websites. Reload and retry.");
+        }
+        await applyNative(appRows, nextSites);
+      } catch (e) {
+        if (changedSites.length) {
+          setOptimisticSites((current) => {
+            const next = { ...current };
+            changedSites.forEach((site) => {
+              const key = normalizeSiteKey(site.domain);
+              if ((inFlightSiteKeysRef.current.get(key) || 0) <= 1) delete next[key];
+            });
+            return next;
+          });
+        }
+        if (removedDomains.length) {
+          setOptimisticDeletedSites((current) => {
+            const next = { ...current };
+            removedDomains.forEach((domain) => {
+              const key = normalizeSiteKey(domain);
+              if ((inFlightSiteKeysRef.current.get(key) || 0) <= 1) delete next[key];
+            });
+            return next;
+          });
+        }
+        showNotice(`Couldn't save changes: ${String(e)}`, "warn");
+      } finally {
+        touchedKeys.forEach((key) => {
+          const count = (inFlightSiteKeysRef.current.get(key) || 1) - 1;
+          if (count <= 0) inFlightSiteKeysRef.current.delete(key);
+          else inFlightSiteKeysRef.current.set(key, count);
+        });
+      }
+    });
+    siteWriteQueueRef.current = job;
+    return job;
   }
 
-  async function toggleApp(row: BoundaryAppRow) {
+  const toggleApp = useCallback((row: BoundaryAppRow) => {
     if (row.permanent) {
       // Rust would union the id straight back in; never pretend it can be
       // removed. Mirrors Android's removal feedback.
-      setNotice("Permanent blocks cannot be removed in FocusLock.");
+      showNotice("Permanent blocks cannot be removed in FocusLock.", "warn");
       return;
     }
     if (!guardUnlock(row.isBlocked)) return;
     const toggled = { ...row, isBlocked: !row.isBlocked };
     const nextApps = appRows.map((item) => (item.key === row.key ? toggled : item));
-    await persistApps(
+    void persistApps(
       [toggled],
       nextApps,
       `${toggled.isBlocked ? "Blocked" : "Allowed"} ${row.name}.`,
     );
-  }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [appRows, strictActive, boundariesLock, sites]);
 
-  async function toggleSite(site: SiteItem) {
+  const toggleSite = useCallback((site: SiteItem) => {
     if (site.permanent) {
-      setNotice("Permanent website blocks cannot be removed in FocusLock.");
+      showNotice("Permanent website blocks cannot be removed in FocusLock.", "warn");
       return;
     }
     if (!guardUnlock(site.isBlocked)) return;
+    const updated = { ...site, isBlocked: !site.isBlocked };
     const nextSites = sites.map((item) =>
-      item.domain === site.domain ? { ...item, isBlocked: !item.isBlocked } : item,
+      item.domain === site.domain ? updated : item,
     );
-    await persistSites(
+    void persistSites(
+      [updated],
       nextSites,
-      `${nextSites.find((s) => s.domain === site.domain)?.isBlocked ? "Blocked" : "Allowed"} ${site.domain}.`,
+      `${updated.isBlocked ? "Blocked" : "Allowed"} ${site.domain}.`,
     );
-  }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sites, strictActive, boundariesLock, appRows]);
+
+  const handleSelectAppRow = useCallback((row: BoundaryAppRow) => {
+    toggleMemberSelection(groupMemberFromApp(row));
+  }, []);
+
+  const handleSelectSiteRow = useCallback((site: SiteItem) => {
+    toggleMemberSelection(groupMemberFromSite(site));
+  }, []);
 
   async function blockAppsInCategories(cats: string[], label: string) {
     const targets = appRows.filter(
       (row) => cats.includes(row.category) && !row.isBlocked,
     );
     if (!targets.length) {
-      setNotice(`No ${label} apps to block.`);
+      showNotice(`No ${label} apps to block.`);
       return;
     }
     const toggled = targets.map((row) => ({ ...row, isBlocked: true }));
@@ -4695,13 +5231,14 @@ function BoundariesPage({
       (site) => cats.includes(site.category) && !site.isBlocked,
     );
     if (!targets.length) {
-      setNotice(`No ${label} websites to block.`);
+      showNotice(`No ${label} websites to block.`);
       return;
     }
+    const changed = targets.map((site) => ({ ...site, isBlocked: true }));
     const nextSites = sites.map((site) =>
       cats.includes(site.category) ? { ...site, isBlocked: true } : site,
     );
-    await persistSites(nextSites, `Blocked ${targets.length} ${label} site(s).`);
+    await persistSites(changed, nextSites, `Blocked ${targets.length} ${label} site(s).`);
   }
 
   async function unblockAllApps() {
@@ -4710,10 +5247,11 @@ function BoundariesPage({
     // `isBlocked` locally until Rust re-merged the id on the next flush.
     const targets = appRows.filter((row) => row.isBlocked && !row.permanent);
     if (!targets.length) {
-      setNotice(
+      showNotice(
         appRows.some((row) => row.permanent)
           ? "Permanent blocks cannot be removed in FocusLock."
           : "No blocked apps to unblock.",
+        appRows.some((row) => row.permanent) ? "warn" : "info",
       );
       return;
     }
@@ -4729,17 +5267,21 @@ function BoundariesPage({
     if (!guardUnlock(true)) return;
     const targets = sites.filter((site) => site.isBlocked && !site.permanent);
     if (!targets.length) {
-      setNotice(sites.some((site) => site.permanent)
-        ? "Permanent website blocks cannot be removed in FocusLock."
-        : "No blocked websites to unblock.");
+      showNotice(
+        sites.some((site) => site.permanent)
+          ? "Permanent website blocks cannot be removed in FocusLock."
+          : "No blocked websites to unblock.",
+        sites.some((site) => site.permanent) ? "warn" : "info",
+      );
       return;
     }
+    const changed = targets.map((site) => ({ ...site, isBlocked: false }));
     const nextSites = sites.map((site) => site.permanent ? site : { ...site, isBlocked: false });
-    await persistSites(nextSites, `Unblocked ${targets.length} site(s).`);
+    await persistSites(changed, nextSites, `Unblocked ${targets.length} site(s).`);
   }
 
   async function submitAddSite() {
-    if (busy) return;
+    if (dialogBusy) return;
     const normalized = normalizeDomainInput(siteInput);
     if (!normalized) {
       setSiteError("Enter a valid domain, like example.com or a full URL.");
@@ -4749,7 +5291,7 @@ function BoundariesPage({
       setSiteError("That domain is already in your list.");
       return;
     }
-    setBusy(true);
+    setDialogBusy(true);
     setSiteError(null);
     try {
       const newSite: SiteItem = {
@@ -4785,25 +5327,28 @@ function BoundariesPage({
       setDebouncedQ("");
       setCategory("All");
       await applyNative(appRows, nextSites);
-      setNotice(`Added ${normalized}.`);
+      showNotice(`Added ${normalized}.`);
     } catch (e) {
       setSiteError(`Couldn't add: ${String(e)}`);
     } finally {
-      setBusy(false);
+      setDialogBusy(false);
     }
   }
 
-  async function deleteSite(site: SiteItem) {
+  const deleteSite = useCallback((site: SiteItem) => {
     if (site.permanent) {
-      setNotice("Permanent website blocks cannot be removed in FocusLock.");
+      showNotice("Permanent website blocks cannot be removed in FocusLock.", "warn");
       return;
     }
     if (!guardUnlock(true)) return;
-    await persistSites(
+    void persistSites(
+      [],
       sites.filter((item) => item.domain !== site.domain),
       `Removed ${site.domain}.`,
+      [site.domain],
     );
-  }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sites, strictActive, boundariesLock, appRows]);
   return (
     <div className="page">
       <header className="page-header">
@@ -4835,7 +5380,6 @@ function BoundariesPage({
               className={`secondary-button ${selectMode ? "active" : ""}`}
               onClick={() => {
                 setSelectMode((value) => !value);
-                setNotice(null);
               }}
             >
               <Icon name="check" />
@@ -4844,7 +5388,7 @@ function BoundariesPage({
             <button
               type="button"
               className="primary-button"
-              disabled={busy || strictActive}
+              disabled={groupBusy || strictActive}
               onClick={() => openCreateGroup()}
             >
               <Icon name="plus" /> New group
@@ -4856,7 +5400,112 @@ function BoundariesPage({
           a single daily limit shared across every device. A target can belong to
           one group only.
         </p>
-        {groupNotice && <p className="boundary-notice">{groupNotice}</p>}
+
+        {(autoMergeSuggestions.length > 0 || autoMergeEnabled) && (
+          <div className="auto-merge-panel">
+            <div className="auto-merge-head">
+              <div>
+                <strong>
+                  {autoMergeSuggestions.length > 0
+                    ? `${autoMergeSuggestions.length} similar app/website ${
+                        autoMergeSuggestions.length === 1 ? "match" : "matches"
+                      } found`
+                    : "Auto-merge is active"}
+                </strong>
+                <p>
+                  {autoMergeSuggestions.length > 0
+                    ? "Combine matching apps and websites like Instagram + instagram.com into one shared bucket."
+                    : "New matching apps and websites will merge automatically when detected."}
+                </p>
+              </div>
+              <div className="auto-merge-actions">
+                <label className="auto-merge-toggle">
+                  <span>Auto-merge new</span>
+                  <button
+                    type="button"
+                    className={`switch ${autoMergeEnabled ? "on" : ""}`}
+                    role="switch"
+                    aria-checked={autoMergeEnabled}
+                    aria-label="Auto-merge new matching apps and websites"
+                    disabled={strictActive}
+                    onClick={toggleAutoMergeEnabled}
+                  >
+                    <span />
+                  </button>
+                </label>
+                {autoMergeSuggestions.length > 0 && (
+                  <button
+                    type="button"
+                    className="primary-button"
+                    disabled={groupBusy || strictActive}
+                    onClick={() => void applyAutoMerges(autoMergeSuggestions)}
+                  >
+                    <Icon name="check" />
+                    {autoMergeSuggestions.length > 1
+                      ? `Auto-merge all (${autoMergeSuggestions.length})`
+                      : "Auto-merge"}
+                  </button>
+                )}
+              </div>
+            </div>
+            {autoMergeSuggestions.length > 0 && (
+              <div className="auto-merge-list">
+                {autoMergeSuggestions.map((suggestion) => (
+                  <div className="auto-merge-row" key={suggestion.signature}>
+                    <div className="auto-merge-copy">
+                      <strong>
+                        {suggestion.name}
+                        {suggestion.targetGroupName && (
+                          <span className="merge-badge">
+                            add to {suggestion.targetGroupName}
+                          </span>
+                        )}
+                      </strong>
+                      <div className="chip-row">
+                        {suggestion.members.map((member) => (
+                          <span
+                            className={`member-chip ${member.targetKind}`}
+                            key={memberKeyOf(member)}
+                            title={member.targetKey}
+                          >
+                            <Icon
+                              name={
+                                member.targetKind === "website"
+                                  ? "globe"
+                                  : "monitor"
+                              }
+                              size={14}
+                            />
+                            {member.targetLabel}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="auto-merge-row-actions">
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        disabled={groupBusy || strictActive}
+                        onClick={() => void applyAutoMerges([suggestion])}
+                      >
+                        Merge
+                      </button>
+                      <button
+                        type="button"
+                        className="site-delete"
+                        onClick={() => dismissAutoMerge(suggestion)}
+                        aria-label={`Dismiss ${suggestion.name} auto-merge suggestion`}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {groups.length ? (
           <div className="group-list">
             {groups.map((group) => {
@@ -4887,7 +5536,7 @@ function BoundariesPage({
                       <button
                         type="button"
                         className="secondary-button"
-                        disabled={busy || strictActive}
+                        disabled={groupBusy || strictActive}
                         onClick={() => openEditGroup(group)}
                       >
                         Edit
@@ -4895,7 +5544,7 @@ function BoundariesPage({
                       <button
                         type="button"
                         className="site-delete"
-                        disabled={busy || strictActive}
+                        disabled={groupBusy || strictActive}
                         onClick={() => deleteGroup(group)}
                         aria-label={`Delete ${group.name}`}
                       >
@@ -4933,12 +5582,12 @@ function BoundariesPage({
               );
             })}
           </div>
-        ) : (
+        ) : !autoMergeSuggestions.length ? (
           <EmptyState
             title="No merged buckets yet"
             body="Use Merge selected on the lists below, or create a group, to combine an app and a website under one daily limit."
           />
-        )}
+        ) : null}
       </section>
 
       <div className="segment">
@@ -4983,7 +5632,7 @@ function BoundariesPage({
           <button
             type="button"
             className="primary-button add-site-button"
-            disabled={busy}
+            disabled={dialogBusy}
             title={strictActive ? "Add this website as a blocked boundary during Strict Mode" : undefined}
             onClick={() => {
               setSiteError(null);
@@ -5000,7 +5649,6 @@ function BoundariesPage({
         <button
           type="button"
           className="preset-chip social"
-          disabled={busy}
           onClick={() =>
             kind === "apps"
               ? blockAppsInCategories(["Social", "Social Media"], "Social")
@@ -5012,7 +5660,6 @@ function BoundariesPage({
         <button
           type="button"
           className="preset-chip video"
-          disabled={busy}
           onClick={() =>
             kind === "apps"
               ? blockAppsInCategories(["Entertainment", "Video"], "Video")
@@ -5024,7 +5671,7 @@ function BoundariesPage({
         <button
           type="button"
           className="preset-chip"
-          disabled={busy || boundariesLock || strictActive}
+          disabled={boundariesLock || strictActive}
           title={
             strictActive
               ? "Strict Mode keeps boundaries until the commitment ends"
@@ -5075,8 +5722,6 @@ function BoundariesPage({
         )}
       </div>
 
-      {notice && <p className="boundary-notice">{notice}</p>}
-
       {selectMode && (
         <div className="selection-tray">
           <div className="chip-row">
@@ -5115,7 +5760,7 @@ function BoundariesPage({
             <button
               type="button"
               className="primary-button"
-              disabled={selectedMembers.length < 2 || busy || strictActive}
+              disabled={selectedMembers.length < 2 || groupBusy || strictActive}
               onClick={() => openCreateGroup(selectedMembers)}
             >
               Merge selected
@@ -5126,129 +5771,44 @@ function BoundariesPage({
 
       <div className="boundary-list">
         {kind === "apps"
-          ? filteredApps.map((row) => (
-              <article
-                className={`boundary-row ${selectMode ? "selecting" : ""}`}
-                key={row.key}
-              >
-                {selectMode &&
-                  (() => {
-                    const member = groupMemberFromApp(row);
-                    const owner = memberOwnerByKey.get(memberKeyOf(member));
-                    const picked = selectionKeys.has(memberKeyOf(member));
-                    return (
-                      <button
-                        type="button"
-                        className={`pick-box ${picked ? "selected" : ""}`}
-                        aria-pressed={picked}
-                        disabled={Boolean(owner)}
-                        title={
-                          owner
-                            ? `Already in ${owner.name} — remove it there first`
-                            : `Select ${row.name} for merging`
-                        }
-                        aria-label={`Select ${row.name} for merging`}
-                        onClick={() => toggleMemberSelection(member)}
-                      >
-                        <Icon name="check" size={14} />
-                      </button>
-                    );
-                  })()}
-                <span className="letter-icon">
-                  {row.name.charAt(0).toUpperCase()}
-                </span>
-                <div>
-                  <strong>{row.name}</strong>
-                  <p>
-                    <span className="category-label">{row.category}</span> ·{" "}
-                    {row.minutes > 0 ? `${row.minutes} min today` : "No time today"} ·{" "}
-                    {row.source === "windows"
-                      ? "Observed on this PC"
-                      : "Synced from Android"}
-                  </p>
-                </div>
-                {row.permanent && <span className="permanent-badge">Permanent</span>}
-                <button
-                  className={`switch ${row.isBlocked ? "on" : ""} ${row.permanent ? "permanent" : ""}`}
-                  disabled={busy || (strictActive && row.isBlocked)}
-                  aria-disabled={row.permanent || undefined}
-                  title={
-                    row.permanent
-                      ? "Permanent blocks cannot be removed in FocusLock."
-                      : undefined
-                  }
-                  onClick={() => toggleApp(row)}
-                  aria-label={
-                    row.permanent
-                      ? `${row.name} is permanently blocked`
-                      : `${row.isBlocked ? "Allow" : "Block"} ${row.name}`
-                  }
-                >
-                  <span />
-                </button>
-              </article>
-            ))
-          : filteredSites.map((site) => (
-              <article
-                className={`boundary-row ${selectMode ? "selecting" : ""}`}
-                key={site.domain}
-              >
-                {selectMode &&
-                  (() => {
-                    const member = groupMemberFromSite(site);
-                    const owner = memberOwnerByKey.get(memberKeyOf(member));
-                    const picked = selectionKeys.has(memberKeyOf(member));
-                    return (
-                      <button
-                        type="button"
-                        className={`pick-box ${picked ? "selected" : ""}`}
-                        aria-pressed={picked}
-                        disabled={Boolean(owner)}
-                        title={
-                          owner
-                            ? `Already in ${owner.name} — remove it there first`
-                            : `Select ${site.domain} for merging`
-                        }
-                        aria-label={`Select ${site.domain} for merging`}
-                        onClick={() => toggleMemberSelection(member)}
-                      >
-                        <Icon name="check" size={14} />
-                      </button>
-                    );
-                  })()}
-                <span className="letter-icon">
-                  {(site.displayName || site.domain).charAt(0).toUpperCase()}
-                </span>
-                <div>
-                  <strong>{site.displayName || site.domain}</strong>
-                  <p>
-                    <span className="category-label">{site.permanent ? "Permanent" : site.category}</span> ·{" "}
-                    {site.domain}
-                    {siteMinutes.get(normalizeSiteKey(site.domain))
-                      ? ` · ${Math.round((siteMinutes.get(normalizeSiteKey(site.domain)) || 0) / 60)} min today`
-                      : ""}
-                  </p>
-                </div>
-                {site.isCustom && !site.permanent && (
-                  <button
-                    className="site-delete"
-                    disabled={busy || strictActive}
-                    onClick={() => deleteSite(site)}
-                    aria-label={`Remove ${site.domain}`}
-                  >
-                    ×
-                  </button>
-                )}
-                <button
-                  className={`switch ${site.isBlocked ? "on" : ""} ${site.permanent ? "permanent" : ""}`}
-                  disabled={busy || (strictActive && site.isBlocked) || site.permanent}
-                  onClick={() => toggleSite(site)}
-                  aria-label={`${site.isBlocked ? "Allow" : "Block"} ${site.domain}`}
-                >
-                  <span />
-                </button>
-              </article>
-            ))}
+          ? filteredApps.map((row) => {
+              const member = groupMemberFromApp(row);
+              const key = memberKeyOf(member);
+              const owner = memberOwnerByKey.get(key);
+              const picked = selectionKeys.has(key);
+              return (
+                <BoundaryAppRowItem
+                  key={row.key}
+                  row={row}
+                  selectMode={selectMode}
+                  picked={picked}
+                  ownerName={owner?.name}
+                  strictActive={strictActive}
+                  onToggleSelect={handleSelectAppRow}
+                  onToggleApp={toggleApp}
+                />
+              );
+            })
+          : filteredSites.map((site) => {
+              const member = groupMemberFromSite(site);
+              const key = memberKeyOf(member);
+              const owner = memberOwnerByKey.get(key);
+              const picked = selectionKeys.has(key);
+              return (
+                <BoundarySiteRowItem
+                  key={site.domain}
+                  site={site}
+                  minutesSeconds={siteMinutes.get(normalizeSiteKey(site.domain)) || 0}
+                  selectMode={selectMode}
+                  picked={picked}
+                  ownerName={owner?.name}
+                  strictActive={strictActive}
+                  onToggleSelect={handleSelectSiteRow}
+                  onDeleteSite={deleteSite}
+                  onToggleSite={toggleSite}
+                />
+              );
+            })}
         {kind === "apps" && !filteredApps.length && (
           <EmptyState
             title="No apps match"
@@ -5267,13 +5827,32 @@ function BoundariesPage({
         )}
       </div>
 
+      <div className="boundary-toast-region" aria-live="polite">
+        {toast && (
+          <div
+            className={`boundary-toast ${toast.tone === "warn" ? "warn" : ""}`}
+            role={toast.tone === "warn" ? "alert" : "status"}
+          >
+            <span>{toast.text}</span>
+            <button
+              type="button"
+              className="boundary-toast-close"
+              onClick={() => setToast(null)}
+              aria-label="Dismiss notice"
+            >
+              ×
+            </button>
+          </div>
+        )}
+      </div>
+
       {showAddSite && (
         <div
           className="boundary-dialog-backdrop"
           role="presentation"
-          onClick={() => !busy && setShowAddSite(false)}
+          onClick={() => !dialogBusy && setShowAddSite(false)}
           onKeyDown={(e) => {
-            if (e.key === "Escape" && !busy) {
+            if (e.key === "Escape" && !dialogBusy) {
               e.preventDefault();
               setShowAddSite(false);
             }
@@ -5292,7 +5871,7 @@ function BoundariesPage({
               autoFocus
               value={siteInput}
               aria-label="Website domain"
-              disabled={busy}
+              disabled={dialogBusy}
               onChange={(e) => {
                 setSiteInput(e.target.value);
                 setSiteError(null);
@@ -5311,7 +5890,7 @@ function BoundariesPage({
               <button
                 type="button"
                 className="secondary-button"
-                disabled={busy}
+                disabled={dialogBusy}
                 onClick={() => setShowAddSite(false)}
               >
                 Cancel
@@ -5320,9 +5899,9 @@ function BoundariesPage({
                 type="button"
                 className="primary-button"
                 onClick={submitAddSite}
-                disabled={busy || !siteInput.trim()}
+                disabled={dialogBusy || !siteInput.trim()}
               >
-                {busy ? "Adding…" : "Add Website"}
+                {dialogBusy ? "Adding…" : "Add Website"}
               </button>
             </div>
           </div>
@@ -5333,9 +5912,9 @@ function BoundariesPage({
         <div
           className="boundary-dialog-backdrop"
           role="presentation"
-          onClick={() => !busy && setGroupDraft(null)}
+          onClick={() => !groupBusy && setGroupDraft(null)}
           onKeyDown={(e) => {
-            if (e.key === "Escape" && !busy) {
+            if (e.key === "Escape" && !groupBusy) {
               e.preventDefault();
               setGroupDraft(null);
             }
@@ -5539,7 +6118,7 @@ function BoundariesPage({
               <button
                 type="button"
                 className="secondary-button"
-                disabled={busy}
+                disabled={groupBusy}
                 onClick={() => setGroupDraft(null)}
               >
                 Cancel
@@ -5549,7 +6128,7 @@ function BoundariesPage({
                 className="primary-button"
                 onClick={submitGroup}
                 disabled={
-                  busy ||
+                  groupBusy ||
                   !groupDraft.name.trim() ||
                   groupDraft.members.length < 2
                 }
@@ -5562,7 +6141,7 @@ function BoundariesPage({
       )}
     </div>
   );
-}
+});
 
 function clampFrogMinutes(minutes: number): number {
   const value = Math.trunc(Number(minutes));

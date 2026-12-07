@@ -186,16 +186,31 @@ try {
   await page.getByText(/Logged 35m \+ 2 tasks/).waitFor();
   assert.ok(await page.evaluate(() => window.__calls.some(x => x.kind === "mutation" && x.ref.includes("recordWork"))), "Manual log uses fixture mutation");
 
-  // Boundaries app/site and add-site dialog, with no persistent policy changes.
+  // Boundaries app/site, zero-jank toggle stability, auto-merge, and add-site dialog.
   await page.getByRole("button", { name: "Boundaries", exact: true }).click();
   assert.ok(await page.getByRole("button", { name: /Applications/ }).count());
   await page.getByRole("button", { name: "Websites" }).click();
+  const youtubeSwitch = page.getByRole("button", { name: /Allow youtube\.com|Block youtube\.com/ });
+  await youtubeSwitch.scrollIntoViewIfNeeded();
+  const beforeBox = await youtubeSwitch.boundingBox();
+  await youtubeSwitch.click();
+  await page.getByText(/^(Allowed|Blocked) youtube\.com\.$/).waitFor();
+  const afterBox = await youtubeSwitch.boundingBox();
+  assert.ok(beforeBox && afterBox && Math.abs(beforeBox.y - afterBox.y) < 1,
+    `Toggling website keeps row position stable (${beforeBox?.y} vs ${afterBox?.y})`);
   await page.getByRole("button", { name: "Add Website" }).click();
   const siteDialog = page.getByRole("dialog", { name: "Add website" });
   await siteDialog.getByLabel("Website domain").fill("https://sample.example/path");
   await siteDialog.getByRole("button", { name: "Add Website" }).click();
   await page.getByText("sample.example", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Applications" }).click();
+
+  // Auto-merge panel detects YouTube + youtube.com and allows clean merging.
+  await page.getByText(/1 similar app\/website match found/).waitFor();
+  await page.getByRole("button", { name: /^Auto-merge/ }).click();
+  await page.getByText("Auto-merged YouTube.").waitFor();
+  await page.getByRole("button", { name: "Delete YouTube" }).click();
+  await page.getByText("Deleted YouTube.").waitFor();
 
   // Group create/edit forms. Only the in-memory Convex fixture is updated.
   await page.getByRole("button", { name: /New group/ }).click();

@@ -5,6 +5,9 @@
 * {
   box-sizing: border-box;
 }
+html {
+  scrollbar-gutter: stable;
+}
 html,
 body,
 #root {
@@ -2606,5 +2609,161 @@ body {
   .timer-presets button.active,
   .segment button.active {
     border: 1px solid CanvasText;
+  }
+}
+
+/* Stability & anti-jank rules for Boundaries + Auto-merge panel + Toast */
+.boundary-row {
+  contain: layout style;
+}
+.switch,
+.pick-box,
+.site-delete,
+.filter-chip,
+.preset-chip,
+.segment button,
+.letter-icon,
+.member-chip,
+.primary-button,
+.secondary-button,
+.danger-button {
+  user-select: none;
+}
+
+.auto-merge-panel {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--fl-primary) 35%, var(--fl-outline-variant));
+  border-radius: 14px;
+  background: var(--fl-surface-container-low);
+}
+.auto-merge-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.auto-merge-head strong {
+  display: block;
+  color: var(--fl-on-surface);
+  font-size: 13px;
+}
+.auto-merge-head p {
+  margin: 3px 0 0;
+  color: var(--fl-on-surface-variant);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.auto-merge-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.auto-merge-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--fl-on-surface-variant);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+}
+.auto-merge-list {
+  display: grid;
+  gap: 8px;
+}
+.auto-merge-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--fl-outline-variant);
+  border-radius: 12px;
+  background: var(--fl-surface-container-high);
+}
+.auto-merge-copy {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+.auto-merge-copy strong {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--fl-on-surface);
+  font-size: 13px;
+}
+.auto-merge-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.auto-merge-row-actions .secondary-button {
+  padding: 7px 12px;
+}
+
+.boundary-toast-region {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 950;
+  pointer-events: none;
+  max-width: min(400px, calc(100vw - 32px));
+}
+.boundary-toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px 10px 14px;
+  border: 1px solid var(--fl-outline-variant);
+  border-radius: var(--fl-radius-medium);
+  color: var(--fl-on-secondary-container);
+  background: var(--fl-secondary-container);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.36);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.boundary-toast.warn {
+  color: var(--fl-on-error-container);
+  background: var(--fl-error-container);
+  border-color: color-mix(in srgb, var(--fl-error) 45%, var(--fl-outline-variant));
+}
+.boundary-toast-close {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+  opacity: 0.78;
+}
+.boundary-toast-close:hover {
+  opacity: 1;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+@media (max-width: 900px) {
+  .boundary-toast-region {
+    right: 16px;
+    left: 16px;
+    bottom: 76px;
+    max-width: none;
   }
 }
