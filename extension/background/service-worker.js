@@ -1288,6 +1288,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (result.ok) await syncCloud('boundary');
         sendResponse(result);
       } catch (e) { sendResponse({ ok: false, error: e?.message || 'Could not save website' }); }
+    } else if (msg.type === 'setSharedApps') {
+      try {
+        await syncCloud('edit');
+        if (strictIsActive(await ensureState()) && msg.isBlocked !== true) {
+          sendResponse({ ok: false, error: 'Strict Mode is active. Boundaries are locked until it ends.' });
+          return;
+        }
+        const result = await self.FocusLockCloud.setAppsBlocked(msg.packageNames, msg.isBlocked);
+        if (result.ok) await syncCloud('boundary');
+        sendResponse(result);
+      } catch (e) { sendResponse({ ok: false, error: e?.message || 'Could not save applications' }); }
     } else if (msg.type === 'getDashboard') {
       await flushActiveSlice(nowMs());
       await syncCloud('dashboard');

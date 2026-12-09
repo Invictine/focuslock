@@ -1024,13 +1024,23 @@
       const control = $(id); if (control) control.disabled = false;
     }
     for (const id of ['presetUnblock', 'createGroup']) { const control = $(id); if (control) control.disabled = locked; }
-    document.querySelectorAll('#lists [data-a], #lists [data-f], #siteRows [data-del], #groupList [data-group-save], #groupList [data-group-remove], #groupList [data-group-limit-enabled], #groupList [data-group-limit-min]').forEach((control) => {
+    document.querySelectorAll('#lists [data-a], #lists [data-f], #siteRows [data-del], #groupList [data-group-save], #groupList [data-group-remove], #groupList [data-group-limit-enabled], #groupList [data-group-limit-min], #groupList [data-group-block]').forEach((control) => {
       const list = control.closest('#lists [data-list-id]');
       const frozen = Boolean(list && Number(state?.lists?.find((item) => item.id === list.dataset.listId)?.lockedUntil) > Date.now());
       const groupLimit = control.matches('[data-group-limit-min]') && !control.closest('[data-group-id]')?.querySelector('[data-group-limit-enabled]')?.checked;
       const additiveEditor = control.matches('#lists [data-f="sites"], #lists [data-a="save"]');
       const sharedBlock = control.matches('#siteRows [data-del]') && control.textContent.trim() === 'Block';
-      control.disabled = (locked && !additiveEditor && !sharedBlock) || frozen || groupLimit;
+      // The group Block switch stays usable under Strict only when clicking it
+      // blocks (not all resolvable members blocked yet) — same additive spirit
+      // as sharedBlock; unblocking stays locked. A group with no resolvable
+      // members has nothing to toggle.
+      const groupBlockCard = control.matches('[data-group-block]') ? control.closest('[data-group-id]') : null;
+      const groupBlockState = groupBlockCard
+        ? groupBlockStateOf(syncedGroups().find((item) => String(item.groupId) === groupBlockCard.dataset.groupId))
+        : null;
+      const groupBlockAdditive = Boolean(groupBlockState && !groupBlockState.allBlocked);
+      const groupBlockEmpty = Boolean(groupBlockCard && (!groupBlockState || groupBlockState.total === 0));
+      control.disabled = (locked && !additiveEditor && !sharedBlock && !groupBlockAdditive) || frozen || groupLimit || groupBlockEmpty;
     });
     const createSave = $('createGroupSave'); if (createSave) createSave.disabled = locked || $('groupTargetOptions')?.querySelectorAll('[data-group-member]:checked').length < 2 || !$('groupName')?.value.trim();
     const permaInput = $('permaInput'); if (permaInput) permaInput.disabled = false;
@@ -1061,19 +1071,84 @@
         const kind = member.targetKind === 'website' ? 'Website' : 'App';
         return '<span class="badge">' + esc(kind) + ' · ' + esc(member.targetLabel || member.targetKey) + '</span>';
       }).join('');
+      const blockState = groupBlockStateOf(group);
       return '<div class="card group-card" data-group-id="' + id + '">'
         + '<div class="listhead"><div><h2>' + esc(group.name || 'Target group') + '</h2><p class="d">' + esc(group.category || 'Shared usage group') + ' · ' + members.length + ' member' + (members.length === 1 ? '' : 's') + '</p></div></div>'
         + '<div class="chips" aria-label="Group members">' + (memberMarkup || '<span class="mut">No members</span>') + '</div>'
+        + '<label><input type="checkbox" data-group-block ' + (blockState.allBlocked ? 'checked' : '') + (blockState.total ? '' : ' disabled') + ' /> Block all</label>'
         + '<div class="grid2 group-limit-controls"><label><input type="checkbox" data-group-limit-enabled ' + (enabled ? 'checked' : '') + ' /> Daily limit enabled</label>'
         + '<label>Minutes per day<input type="number" min="1" max="1440" step="1" data-group-limit-min value="' + (Number(group.dailyLimitMinutes) > 0 ? esc(group.dailyLimitMinutes) : '') + '" placeholder="No limit" ' + (enabled ? '' : 'disabled') + ' /></label></div>'
         + '<div class="btnrow"><button type="button" class="go" data-group-save ' + (strictActive(state || {}) ? 'disabled' : '') + '>Save limit</button><button type="button" class="ghost" data-group-remove ' + (strictActive(state || {}) ? 'disabled' : '') + '>Remove group</button></div>'
         + '</div>';
     }).join('');
+    // indeterminate is a property, not an attribute: ON iff every resolvable
+    // member is blocked, OFF iff none is, MIXED (indeterminate) otherwise.
+    for (const card of box.querySelectorAll('[data-group-id]')) {
+      const input = card.querySelector('[data-group-block]');
+      if (!input) continue;
+      const blockState = groupBlockStateOf(groups.find((item) => String(item.groupId) === card.dataset.groupId));
+      input.checked = blockState.allBlocked;
+      input.indeterminate = blockState.mixed;
+      input.disabled = blockState.total === 0;
+    }
   }
 
   function groupMemberIdentity(kind, key) {
     const normalized = String(key || '').trim().toLowerCase();
     return kind === 'website' ? normalized.replace(/^www\./, '') : normalized;
+  }
+
+  // Members that can actually be toggled from here: website members present in
+  // the synced site list (permanent blocks excluded — they can never unblock)
+  // and app members present in the synced app list.
+  function resolvableGroupMembers(group) {
+    const sitesByKey = new Map(syncedSites()
+      .filter((site) => site.domain && !isPermanentSite(site.domain))
+      .map((site) => [groupMemberIdentity('website', site.domain), site]));
+    const appsByKey = new Map(syncedApps()
+      .filter((app) => app.packageName)
+      .map((app) => [groupMemberIdentity('app', app.packageName), app]));
+    const websites = [];
+    const apps = [];
+    for (const member of Array.isArray(group?.members) ? group.members : []) {
+      if (member.targetKind === 'website') {
+        const site = sitesByKey.get(groupMemberIdentity('website', member.targetKey));
+        if (site && !websites.includes(site)) websites.push(site);
+      } else if (member.targetKind === 'app') {
+        const app = appsByKey.get(groupMemberIdentity('app', member.targetKey));
+        if (app && !apps.includes(app)) apps.push(app);
+      }
+    }
+    return { websites, apps };
+  }
+
+  function groupBlockStateOf(group) {
+    const { websites, apps } = resolvableGroupMembers(group);
+    const rows = [...websites, ...apps];
+    const blocked = rows.filter((row) => Boolean(row.isBlocked)).length;
+    return {
+      websites,
+      apps,
+      total: rows.length,
+      allBlocked: rows.length > 0 && blocked === rows.length,
+      mixed: blocked > 0 && blocked < rows.length,
+    };
+  }
+
+  // Website rows toggled together when any member site row is toggled singly:
+  // every resolvable website member of every group containing that site.
+  function groupWebsitesForSite(domain) {
+    const key = groupMemberIdentity('website', domain);
+    const rows = new Map();
+    for (const group of syncedGroups()) {
+      const contains = (Array.isArray(group.members) ? group.members : [])
+        .some((member) => member.targetKind === 'website' && groupMemberIdentity('website', member.targetKey) === key);
+      if (!contains) continue;
+      for (const site of resolvableGroupMembers(group).websites) {
+        rows.set(groupMemberIdentity('website', site.domain), site);
+      }
+    }
+    return [...rows.values()];
   }
 
   function groupCandidates() {
@@ -1299,8 +1374,21 @@
     const listId = parts[0], site = parts.slice(1).join('|');
     if (listId === '__shared') {
       const current = syncedSites().find(s => s.domain === site);
+      const target = !current?.isBlocked;
       if (strictActive(await storeLoad()) && current?.isBlocked) return toast('Strict Mode is active. Existing boundaries cannot be weakened.');
-      const result = await chrome.runtime.sendMessage({ type: 'setSharedSite', domain: site, isBlocked: !current?.isBlocked });
+      // A merged group toggles as one: a member site row flips every resolvable
+      // website member of its group(s) to the same target instead of only itself.
+      const groupSites = groupWebsitesForSite(site);
+      if (groupSites.length) {
+        for (const row of groupSites.filter((item) => Boolean(item.isBlocked) !== target)) {
+          const result = await chrome.runtime.sendMessage({ type: 'setSharedSite', domain: row.domain, isBlocked: target });
+          if (!result?.ok) { await refreshFocus().catch(() => {}); return toast(result?.error || 'Could not sync website.'); }
+        }
+        await refreshFocus();
+        toast(target ? 'Group websites blocked on your account.' : 'Group websites unblocked on your account.');
+        return;
+      }
+      const result = await chrome.runtime.sendMessage({ type: 'setSharedSite', domain: site, isBlocked: target });
       if (!result?.ok) return toast(result?.error || 'Could not sync website.');
       await refreshFocus(); toast(current?.isBlocked ? 'Website unblocked on your account.' : 'Website blocked on your account.');
       return;
@@ -1312,11 +1400,106 @@
     toast('Website removed.');
   });
 
-  $('groupList').addEventListener('change', (e) => {
+  // Guarded whole-list groups save shared by Save limit, Remove group, and the
+  // immediate limit-enabled toggle: capture the base version, refuse when the
+  // groups moved elsewhere, strip server fields, and version-stamp the write.
+  async function persistSyncedGroups(groupId, mutate) {
+    const baseVersion = Number(dashboard?.groupsUpdatedAt || 0);
+    $('groupSyncState').textContent = 'Saving shared groups…';
+    await fetchLatestGroups();
+    if (Number(dashboard.groupsUpdatedAt || 0) !== baseVersion) {
+      renderBoundaries();
+      throw new Error('Groups changed elsewhere. Review the latest groups and retry.');
+    }
+    const groups = syncedGroups();
+    if (!groups.some((item) => item.groupId === groupId)) throw new Error('This group was removed elsewhere.');
+    const nextGroups = mutate(groups).map((item) => {
+      const { _id, updatedAt: _groupUpdatedAt, ...safe } = item;
+      return safe;
+    });
+    const version = groupUpdateVersion();
+    const result = await chrome.runtime.sendMessage({ type: 'focusGroupsSave', groups: nextGroups, updatedAt: version });
+    if (!result?.ok) throw new Error(result?.error || 'Could not save target groups.');
+    if (dashboard) dashboard.groupsUpdatedAt = version;
+    $('groupSyncState').textContent = 'Groups synced across devices.';
+    return version;
+  }
+
+  // The limit checkbox applies immediately (preserving minutes); editing the
+  // minutes themselves still goes through Save limit above. Enabling with no
+  // minutes anywhere saves the preserved (absent) minutes — enter minutes and
+  // Save to finish — instead of writing an invalid limit.
+  $('groupList').addEventListener('change', async (e) => {
+    if (e.target.matches('[data-group-block]')) {
+      const card = e.target.closest('[data-group-id]');
+      const group = syncedGroups().find((item) => String(item.groupId) === card?.dataset.groupId);
+      if (!group) { renderBoundaries(); return toast('This group changed. Sync and try again.'); }
+      const blockState = groupBlockStateOf(group);
+      if (!blockState.total) { renderBoundaries(); return; }
+      // Mixed or none blocked -> block all; all blocked -> unblock all
+      // (non-permanent members only). Unblocking is refused under Strict,
+      // mirroring the single-site toggle; blocking is additive and allowed.
+      const nextBlocked = !blockState.allBlocked;
+      if (!nextBlocked && strictActive(await storeLoad())) {
+        renderBoundaries();
+        return toast('Strict Mode is active. Existing boundaries cannot be weakened.');
+      }
+      e.target.disabled = true;
+      try {
+        for (const site of blockState.websites.filter((item) => Boolean(item.isBlocked) !== nextBlocked)) {
+          const result = await chrome.runtime.sendMessage({ type: 'setSharedSite', domain: site.domain, isBlocked: nextBlocked });
+          if (!result?.ok) throw new Error(result?.error || 'Could not sync website.');
+        }
+        const packageNames = blockState.apps
+          .filter((item) => Boolean(item.isBlocked) !== nextBlocked)
+          .map((item) => item.packageName).filter(Boolean);
+        if (packageNames.length) {
+          const result = await chrome.runtime.sendMessage({ type: 'setSharedApps', packageNames, isBlocked: nextBlocked });
+          if (!result?.ok) throw new Error(result?.error || 'Could not sync applications.');
+        }
+        await refreshFocus();
+        toast(nextBlocked ? 'Group blocked on your account.' : 'Group unblocked on your account.');
+      } catch (error) {
+        toast(error?.message || 'Could not update the group.');
+        await refreshFocus().catch(() => {});
+        renderBoundaries();
+      }
+      return;
+    }
     if (!e.target.matches('[data-group-limit-enabled]')) return;
     const card = e.target.closest('[data-group-id]');
     const input = card?.querySelector('[data-group-limit-min]');
     if (input) input.disabled = !e.target.checked;
+    if (strictActive(await storeLoad())) {
+      renderBoundaries();
+      return toast('Strict Mode is active. Boundaries are locked until it ends.');
+    }
+    const groupId = card?.dataset.groupId;
+    const group = syncedGroups().find((item) => String(item.groupId) === groupId);
+    if (!group) { renderBoundaries(); return toast('This group changed. Sync and try again.'); }
+    const enabled = e.target.checked;
+    const rawMinutes = (input?.value || '').trim();
+    const typedMinutes = rawMinutes === '' ? null : Number(rawMinutes);
+    const validTyped = Number.isInteger(typedMinutes) && typedMinutes >= 1 && typedMinutes <= 1440 ? typedMinutes : null;
+    const preservedMinutes = Number(group.dailyLimitMinutes) > 0 ? Number(group.dailyLimitMinutes) : undefined;
+    const minutes = validTyped ?? preservedMinutes;
+    e.target.disabled = true;
+    try {
+      await persistSyncedGroups(groupId, (groups) => groups.map((item) => item.groupId === groupId ? {
+        ...item,
+        dailyLimitMinutes: minutes,
+        limitEnabled: enabled,
+      } : item));
+      const saved = (dashboard?.groups || []).find((item) => String(item.groupId) === groupId);
+      if (saved) {
+        saved.limitEnabled = enabled;
+        if (minutes !== undefined) saved.dailyLimitMinutes = minutes;
+      }
+    } catch (error) {
+      $('groupSyncState').textContent = error?.message || 'Could not save shared groups.';
+      toast($('groupSyncState').textContent);
+      renderBoundaries();
+    } finally { e.target.disabled = false; }
   });
   $('groupList').addEventListener('click', async (e) => {
     const button = e.target.closest('[data-group-save], [data-group-remove]');
@@ -1324,7 +1507,6 @@
     if (strictActive(await storeLoad())) return toast('Strict Mode is active. Boundaries are locked until it ends.');
     const card = button.closest('[data-group-id]');
     const groupId = card?.dataset.groupId;
-    const baseVersion = Number(dashboard?.groupsUpdatedAt || 0);
     const group = syncedGroups().find((item) => item.groupId === groupId);
     if (!group) return toast('This group changed. Sync and try again.');
     const removing = button.hasAttribute('data-group-remove');
@@ -1336,29 +1518,12 @@
       return toast('Enter a daily limit from 1 to 1440 minutes.');
     }
     button.disabled = true;
-    $('groupSyncState').textContent = 'Saving shared groups…';
     try {
-      await fetchLatestGroups();
-      if (Number(dashboard.groupsUpdatedAt || 0) !== baseVersion) {
-        renderBoundaries();
-        throw new Error('Groups changed elsewhere. Review the latest groups and retry.');
-      }
-      const groups = syncedGroups();
-      if (!groups.some((item) => item.groupId === groupId)) throw new Error('This group was removed elsewhere.');
-      let nextGroups = removing ? groups.filter((item) => item.groupId !== groupId) : groups.map((item) => item.groupId === groupId ? {
+      await persistSyncedGroups(groupId, (groups) => removing ? groups.filter((item) => item.groupId !== groupId) : groups.map((item) => item.groupId === groupId ? {
         ...item,
         dailyLimitMinutes: enabled ? minutes : (minutes && Number.isInteger(minutes) && minutes > 0 ? minutes : item.dailyLimitMinutes),
         limitEnabled: enabled,
-      } : item);
-      nextGroups = nextGroups.map((item) => {
-        const { _id, updatedAt: _groupUpdatedAt, ...safe } = item;
-        return safe;
-      });
-      const version = groupUpdateVersion();
-      const result = await chrome.runtime.sendMessage({ type: 'focusGroupsSave', groups: nextGroups, updatedAt: version });
-      if (!result?.ok) throw new Error(result?.error || 'Could not save target groups.');
-      if (dashboard) dashboard.groupsUpdatedAt = version;
-      $('groupSyncState').textContent = 'Groups synced across devices.';
+      } : item));
       await refreshFocus();
       toast(removing ? 'Group removed.' : 'Group limit saved.');
     } catch (error) {

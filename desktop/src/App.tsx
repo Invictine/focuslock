@@ -4041,6 +4041,9 @@ type GroupDraft = {
   groupId: string | null; // null = creating
   name: string;
   limitMinutes: string; // free text; "" = no daily limit
+  // Parked-limit state: false keeps dailyLimitMinutes but disables it until
+  // re-enabled. Undefined means enabled (the default when a limit is set).
+  limitEnabled?: boolean;
   members: TargetGroupMember[];
 };
 
@@ -4574,6 +4577,7 @@ const BoundariesPage = memo(function BoundariesPage({
       groupId: null,
       name: "",
       limitMinutes: "",
+      limitEnabled: true,
       members: members.map((member) => ({ ...member })),
     });
   }
@@ -4589,6 +4593,11 @@ const BoundariesPage = memo(function BoundariesPage({
       limitMinutes: group.dailyLimitMinutes
         ? String(group.dailyLimitMinutes)
         : "",
+      // Seed the parked state so editing a group never silently re-enables a
+      // paused limit; a stored limit defaults to enabled when unset.
+      limitEnabled: group.dailyLimitMinutes
+        ? group.limitEnabled !== false
+        : group.limitEnabled,
       members: group.members.map((member) => ({ ...member })),
     });
   }
@@ -4745,7 +4754,10 @@ const BoundariesPage = memo(function BoundariesPage({
       name,
       members: available,
       dailyLimitMinutes,
-      limitEnabled: dailyLimitMinutes !== undefined ? true : undefined,
+      limitEnabled:
+        dailyLimitMinutes !== undefined
+          ? groupDraft.limitEnabled !== false
+          : undefined,
     };
     const editing = Boolean(groupDraft.groupId);
     const next = editing
@@ -5226,12 +5238,94 @@ const BoundariesPage = memo(function BoundariesPage({
     return job;
   }
 
+  // Shared merged-group (bucket) block state, derived from the non-permanent
+  // members that resolve to a local row on this desktop. ON iff every
+  // resolvable member is blocked; OFF iff none is; MIXED otherwise.
+  function groupBlockState(group: TargetGroup) {
+    const memberKeys = new Set(
+      (group.members || []).map((member) => memberKeyOf(member)),
+    );
+    const flags: boolean[] = [];
+    appRows.forEach((row) => {
+      if (!row.permanent && memberKeys.has(memberKeyOf(groupMemberFromApp(row)))) {
+        flags.push(row.isBlocked);
+      }
+    });
+    sites.forEach((site) => {
+      if (!site.permanent && memberKeys.has(memberKeyOf(groupMemberFromSite(site)))) {
+        flags.push(site.isBlocked);
+      }
+    });
+    const allBlocked = flags.length > 0 && flags.every(Boolean);
+    const mixed = !allBlocked && flags.some(Boolean);
+    return { allBlocked, mixed, resolvable: flags.length };
+  }
+
+  // Flip every resolvable non-permanent member of a merged group together,
+  // exactly like the category bulk templates below. Blocking is always
+  // allowed; unblocking goes through guardUnlock(true) once here (the
+  // persist* helpers only re-check guardUnlock(false), so no double guard).
+  function toggleGroupBlock(group: TargetGroup, nextBlocked: boolean) {
+    if (!nextBlocked && !guardUnlock(true)) return;
+    const memberKeys = new Set(
+      (group.members || []).map((member) => memberKeyOf(member)),
+    );
+    const message = nextBlocked
+      ? `Blocked merged group "${group.name}".`
+      : `Allowed merged group "${group.name}".`;
+    // Members with no local row are skipped silently — they are synced from
+    // other devices and have no local boundary row to flip on this desktop.
+    const appTargets = appRows.filter(
+      (row) =>
+        !row.permanent &&
+        row.isBlocked !== nextBlocked &&
+        memberKeys.has(memberKeyOf(groupMemberFromApp(row))),
+    );
+    const siteTargets = sites.filter(
+      (site) =>
+        !site.permanent &&
+        site.isBlocked !== nextBlocked &&
+        memberKeys.has(memberKeyOf(groupMemberFromSite(site))),
+    );
+    if (!appTargets.length && !siteTargets.length) return;
+    if (appTargets.length) {
+      const toggled = appTargets.map((row) => ({ ...row, isBlocked: nextBlocked }));
+      const toggledKeys = new Set(toggled.map((row) => row.key));
+      const nextApps = appRows.map((row) =>
+        toggledKeys.has(row.key) ? { ...row, isBlocked: nextBlocked } : row,
+      );
+      void persistApps(toggled, nextApps, message);
+    }
+    if (siteTargets.length) {
+      const changed = siteTargets.map((site) => ({ ...site, isBlocked: nextBlocked }));
+      const changedKeys = new Set(
+        changed.map((site) => normalizeSiteKey(site.domain)),
+      );
+      const nextSites = sites.map((site) =>
+        !site.permanent && changedKeys.has(normalizeSiteKey(site.domain))
+          ? { ...site, isBlocked: nextBlocked }
+          : site,
+      );
+      void persistSites(changed, nextSites, message);
+    }
+  }
+
   const toggleApp = useCallback((row: BoundaryAppRow) => {
     if (row.permanent) {
       // Rust would union the id straight back in; never pretend it can be
       // removed. Mirrors Android's removal feedback.
       showNotice("Permanent blocks cannot be removed in FocusLock.", "warn");
       return;
+    }
+    // A grouped member's switch drives the whole merged group. The helper
+    // owns the guardUnlock(true) check for unblocks, so do not guard here.
+    const owner = memberOwnerByKey.get(memberKeyOf(groupMemberFromApp(row)));
+    if (owner) {
+      const group = groups.find((item) => item.groupId === owner.groupId);
+      if (group) {
+        toggleGroupBlock(group, !row.isBlocked);
+        return;
+      }
     }
     if (!guardUnlock(row.isBlocked)) return;
     const toggled = { ...row, isBlocked: !row.isBlocked };
@@ -5242,12 +5336,21 @@ const BoundariesPage = memo(function BoundariesPage({
       `${toggled.isBlocked ? "Blocked" : "Allowed"} ${row.name}.`,
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [appRows, strictActive, boundariesLock, sites]);
+  }, [appRows, strictActive, boundariesLock, sites, groups, memberOwnerByKey]);
 
   const toggleSite = useCallback((site: SiteItem) => {
     if (site.permanent) {
       showNotice("Permanent website blocks cannot be removed in FocusLock.", "warn");
       return;
+    }
+    // A grouped member's switch drives the whole merged group (see toggleApp).
+    const owner = memberOwnerByKey.get(memberKeyOf(groupMemberFromSite(site)));
+    if (owner) {
+      const group = groups.find((item) => item.groupId === owner.groupId);
+      if (group) {
+        toggleGroupBlock(group, !site.isBlocked);
+        return;
+      }
     }
     if (!guardUnlock(site.isBlocked)) return;
     const updated = { ...site, isBlocked: !site.isBlocked };
@@ -5260,7 +5363,7 @@ const BoundariesPage = memo(function BoundariesPage({
       `${updated.isBlocked ? "Blocked" : "Allowed"} ${site.domain}.`,
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sites, strictActive, boundariesLock, appRows]);
+  }, [sites, strictActive, boundariesLock, appRows, groups, memberOwnerByKey]);
 
   const handleSelectAppRow = useCallback((row: BoundaryAppRow) => {
     toggleMemberSelection(groupMemberFromApp(row));
@@ -5574,6 +5677,7 @@ const BoundariesPage = memo(function BoundariesPage({
               const limitOn = limit > 0 && group.limitEnabled !== false;
               const usedSeconds = Number(stats?.trackedSeconds) || 0;
               const exceeded = limitOn && usedSeconds >= limit * 60;
+              const { allBlocked, mixed } = groupBlockState(group);
               return (
                 <article className="group-card" key={group.groupId}>
                   <div className="group-card-head">
@@ -5592,6 +5696,54 @@ const BoundariesPage = memo(function BoundariesPage({
                         <span className="limit-pill exceeded">
                           limit reached
                         </span>
+                      )}
+                      <button
+                        type="button"
+                        className={
+                          "switch" +
+                          (allBlocked ? " on" : "") +
+                          (mixed ? " mixed" : "")
+                        }
+                        role="switch"
+                        aria-checked={allBlocked}
+                        aria-label={`Block all in ${group.name}`}
+                        title={
+                          mixed
+                            ? `Some members of ${group.name} are blocked — click to block all`
+                            : `Block all in ${group.name}`
+                        }
+                        onClick={() => toggleGroupBlock(group, !allBlocked)}
+                      >
+                        <span />
+                      </button>
+                      {limit > 0 && (
+                        <button
+                          type="button"
+                          className={`switch ${limitOn ? "on" : ""}`}
+                          role="switch"
+                          aria-checked={limitOn}
+                          aria-label={`Daily limit for ${group.name}`}
+                          title={
+                            limitOn
+                              ? `Pause the ${limit}m/day limit for ${group.name}`
+                              : `Resume the ${limit}m/day limit for ${group.name}`
+                          }
+                          disabled={groupBusy || strictActive}
+                          onClick={() => {
+                            void persistGroups(
+                              groups.map((item) =>
+                                item.groupId === group.groupId
+                                  ? { ...item, limitEnabled: !limitOn }
+                                  : item,
+                              ),
+                              limitOn
+                                ? `Daily limit paused for "${group.name}".`
+                                : `Daily limit resumed for "${group.name}".`,
+                            );
+                          }}
+                        >
+                          <span />
+                        </button>
                       )}
                       <button
                         type="button"
@@ -6024,6 +6176,21 @@ const BoundariesPage = memo(function BoundariesPage({
                 inputMode="numeric"
                 placeholder="No limit"
               />
+            </label>
+            <label className="group-limit-toggle">
+              <input
+                type="checkbox"
+                checked={groupDraft.limitEnabled !== false}
+                disabled={!groupDraft.limitMinutes.trim()}
+                onChange={(e) => {
+                  setGroupDraft({
+                    ...groupDraft,
+                    limitEnabled: e.target.checked,
+                  });
+                  setGroupError(null);
+                }}
+              />
+              <span>Limit on</span>
             </label>
             <div className="chip-row">
               {groupDraft.members.map((member) => (

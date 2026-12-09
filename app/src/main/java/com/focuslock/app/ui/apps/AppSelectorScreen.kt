@@ -429,6 +429,14 @@ internal fun AppPickerScreen(
             group.copy(members = visibleMembers).takeIf { visibleMembers.isNotEmpty() }
         }
     }
+    // Latest-value mirrors for the hoisted toggle lambdas below: reading `.value` inside
+    // them keeps every lambda stable (no stale captures) without extra remember keys.
+    val boundaryTargetGroupsState = rememberUpdatedState(boundaryTargetGroups)
+    val blockedAppsState = rememberUpdatedState(blockedApps)
+    val blockedWebsitesState = rememberUpdatedState(blockedWebsites)
+    val effectivePermanentPackagesState = rememberUpdatedState(effectivePermanentPackages)
+    val effectivePermanentDomainsState = rememberUpdatedState(effectivePermanentDomains)
+    val strictBoundaryConfigLockedState = rememberUpdatedState(strictBoundaryConfigLocked)
     val groupUsageToday by syncManager.groupUsageTodaySeconds
         .collectAsStateWithLifecycle(initialValue = emptyMap())
     // All-time, all-device catalog: adds targets that exist only on the Windows PC or
@@ -554,6 +562,87 @@ internal fun AppPickerScreen(
         }
     }
 
+    // Shared whole-group block flip, used by the merged-group card switch and by the
+    // individual member toggles (a grouped member's switch flips its whole group).
+    // Blocking is always allowed; unblocking is refused under Strict Mode, mirroring
+    // onAppToggle/onWebsiteToggle. Permanent members are never touched: the boundary
+    // groups already hide them and the effective permanent sets are re-checked here.
+    // Reads go through the rememberUpdatedState mirrors above, so this lambda (and the
+    // remembered toggles capturing it) never sees stale group/block state.
+    val applyMergedGroupBlock: (TargetGroup, Boolean) -> Unit = { group, next ->
+        if (!next && strictBoundaryConfigLockedState.value) {
+            scope.launch {
+                snackbarHostState.showSnackbar("Strict Mode lets you add blocks, but existing blocks stay locked until it ends.")
+            }
+        } else {
+            val storedApps = blockedAppsState.value
+            val storedWebsites = blockedWebsitesState.value
+            val permanentPackagesNow = effectivePermanentPackagesState.value
+            val permanentDomainsNow = effectivePermanentDomainsState.value
+            val appUpdates = mutableListOf<SettingsRepository.AppBlockUpdate>()
+            // Stored domain (exact case) -> next state; the batch API only rewrites
+            // existing rows, so website members without a local row are skipped.
+            val websiteUpdates = LinkedHashMap<String, Boolean>()
+            for (member in group.members) {
+                val key = normalizedMemberKey(member.targetKind, member.targetKey) ?: continue
+                if (member.targetKind.trim().equals("website", ignoreCase = true)) {
+                    if (isPermanentDomain(key, permanentDomainsNow)) continue
+                    val stored = storedWebsites.firstOrNull { site ->
+                        normalizedMemberKey("website", site.domain) == key
+                    } ?: continue
+                    if (stored.isPermanent || stored.isBlocked == next) continue
+                    websiteUpdates[stored.domain] = next
+                } else if (member.targetKind.trim().equals("app", ignoreCase = true)) {
+                    if (isPermanentPackage(key, permanentPackagesNow)) continue
+                    val stored = storedApps.firstOrNull { storedApp ->
+                        storedApp.packageName.trim().lowercase() == key
+                    }
+                    if (stored?.isPermanent == true) continue
+                    // An unstored app is already unblocked; only blocking creates its row.
+                    if (stored == null && !next) continue
+                    if (stored?.isBlocked == next) continue
+                    appUpdates += SettingsRepository.AppBlockUpdate(
+                        packageName = stored?.packageName ?: key,
+                        appName = stored?.appName ?: member.targetLabel.trim().ifEmpty { key },
+                        category = stored?.category ?: "Other",
+                        isBlocked = next,
+                    )
+                }
+            }
+            val distinctAppUpdates = appUpdates.distinctBy { it.packageName.lowercase() }
+            // Optimistic flips (same maps the single toggles use), cleared once the
+            // persisted state lands; on failure the rows fall back to stored state.
+            distinctAppUpdates.forEach { update ->
+                appOverrides.value = appOverrides.value + (update.packageName to next)
+            }
+            websiteUpdates.forEach { (domain, _) ->
+                websiteOverrides.value = websiteOverrides.value + (domain to next)
+            }
+            scope.launch {
+                val ok = try {
+                    if (distinctAppUpdates.isNotEmpty()) {
+                        settings.setAppsBlockedFullBatch(distinctAppUpdates)
+                    }
+                    if (websiteUpdates.isNotEmpty()) {
+                        settings.setWebsitesBlockedBatch(websiteUpdates)
+                    }
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+                distinctAppUpdates.forEach { update ->
+                    appOverrides.value = appOverrides.value - update.packageName
+                }
+                websiteUpdates.keys.forEach { domain ->
+                    websiteOverrides.value = websiteOverrides.value - domain
+                }
+                if (!ok) {
+                    snackbarHostState.showSnackbar("Couldn't update \"${group.name}\". Change reverted.")
+                }
+            }
+        }
+    }
+
     // Hoisted stable toggle lambdas — same instance for every row, keeps rows skippable.
     // Optimistic: the row state flips immediately; on persistence failure the override is
     // dropped (revert) and a snackbar explains why.
@@ -570,17 +659,31 @@ internal fun AppPickerScreen(
                     snackbarHostState.showSnackbar("Permanent blocks cannot be removed in FocusLock.")
                 }
             } else {
-                appOverrides.value = appOverrides.value + (app.packageName to checked)
-                scope.launch {
-                    val ok = try {
-                        settings.setAppBlockedFull(app.packageName, app.appName, app.category, checked)
-                        true
-                    } catch (_: Exception) {
-                        false
+                // Grouped member: the switch flips the whole merged group to the
+                // opposite of this member's current (override-aware) result.
+                val memberKey = normalizedMemberKey("app", app.packageName)
+                val grouped = boundaryTargetGroupsState.value.firstOrNull { group ->
+                    group.members.any { member ->
+                        member.targetKind.trim().equals("app", ignoreCase = true) &&
+                            normalizedMemberKey(member.targetKind, member.targetKey) == memberKey
                     }
-                    appOverrides.value = appOverrides.value - app.packageName
-                    if (!ok) {
-                        snackbarHostState.showSnackbar("Couldn't update ${app.appName}. Change reverted.")
+                }
+                if (grouped != null) {
+                    val currentBlocked = appOverrides.value[app.packageName] ?: app.isBlocked
+                    applyMergedGroupBlock(grouped, !currentBlocked)
+                } else {
+                    appOverrides.value = appOverrides.value + (app.packageName to checked)
+                    scope.launch {
+                        val ok = try {
+                            settings.setAppBlockedFull(app.packageName, app.appName, app.category, checked)
+                            true
+                        } catch (_: Exception) {
+                            false
+                        }
+                        appOverrides.value = appOverrides.value - app.packageName
+                        if (!ok) {
+                            snackbarHostState.showSnackbar("Couldn't update ${app.appName}. Change reverted.")
+                        }
                     }
                 }
             }
@@ -590,6 +693,31 @@ internal fun AppPickerScreen(
         toggle@{ domain, checked ->
             if (strictBoundaryConfigLocked && !checked) {
                 scope.launch { snackbarHostState.showSnackbar("Strict Mode lets you add blocks, but existing blocks stay locked until it ends.") }
+                return@toggle
+            }
+            // Permanent sites are filtered out of the picker, so this is defense in
+            // depth mirroring the app permanent refusal: never flip one individually.
+            val domainKey = normalizedMemberKey("website", domain)
+            val storedSite = blockedWebsitesState.value.firstOrNull { site ->
+                normalizedMemberKey("website", site.domain) == domainKey
+            }
+            if (storedSite?.isPermanent == true ||
+                (domainKey != null && isPermanentDomain(domainKey, effectivePermanentDomainsState.value))
+            ) {
+                scope.launch { snackbarHostState.showSnackbar("Permanent blocks cannot be removed in FocusLock.") }
+                return@toggle
+            }
+            // Grouped member: the switch flips the whole merged group to the opposite
+            // of this member's current (override-aware) result.
+            val grouped = boundaryTargetGroupsState.value.firstOrNull { group ->
+                group.members.any { member ->
+                    member.targetKind.trim().equals("website", ignoreCase = true) &&
+                        normalizedMemberKey(member.targetKind, member.targetKey) == domainKey
+                }
+            }
+            if (grouped != null) {
+                val currentBlocked = websiteOverrides.value[domain] ?: storedSite?.isBlocked ?: false
+                applyMergedGroupBlock(grouped, !currentBlocked)
                 return@toggle
             }
             websiteOverrides.value = websiteOverrides.value + (domain to checked)
@@ -985,6 +1113,31 @@ internal fun AppPickerScreen(
         )
     }
 
+    // Merged-group card switches. Block flips every non-permanent member at once
+    // (shared with the individual member toggles above). Limit flips limitEnabled
+    // in place, preserving the minutes; the full stored group is upserted (not the
+    // permanent-filtered card copy) so hidden permanent members survive the save.
+    val onGroupBlockToggle: (TargetGroup, Boolean) -> Unit = { group, next ->
+        applyMergedGroupBlock(group, next)
+    }
+    val onGroupLimitToggle: (TargetGroup, Boolean) -> Unit = { group, next ->
+        if (strictBoundaryConfigLocked) {
+            scope.launch { snackbarHostState.showSnackbar("Strict Mode locks boundary changes until it ends.") }
+        } else if (group.dailyLimitMinutes != null) {
+            scope.launch {
+                val fullGroup = targetGroups.firstOrNull { it.groupId == group.groupId } ?: group
+                val ok = try {
+                    targetGroupsRepository.upsertGroup(fullGroup.copy(limitEnabled = next)).saved
+                } catch (_: Exception) {
+                    false
+                }
+                if (!ok) {
+                    snackbarHostState.showSnackbar("Couldn't update \"${group.name}\" limit.")
+                }
+            }
+        }
+    }
+
     // ---- Bulk presets (confirmation required; 0 matches = explanatory message) ----
 
     val blockAllSocialApps: () -> Unit = {
@@ -1306,6 +1459,17 @@ internal fun AppPickerScreen(
                         groups = boundaryTargetGroups,
                         usageByGroup = groupUsageToday,
                         localAppMinutes = usageMinutes,
+                        blockStateForGroup = { shown ->
+                            mergedGroupBlockState(
+                                members = shown.members,
+                                blockedApps = blockedApps,
+                                blockedWebsites = blockedWebsites,
+                                permanentPackages = effectivePermanentPackages,
+                                permanentDomains = effectivePermanentDomains,
+                            )
+                        },
+                        onBlockToggle = onGroupBlockToggle,
+                        onLimitToggle = onGroupLimitToggle,
                         onNew = openNewGroup,
                         onEdit = { shown -> targetGroups.firstOrNull { it.groupId == shown.groupId }?.let(openEditGroup) },
                         onDelete = { shown -> targetGroups.firstOrNull { it.groupId == shown.groupId }?.let(requestDeleteGroup) },
@@ -3109,6 +3273,9 @@ private fun MergedGroupsSection(
     groups: List<TargetGroup>,
     usageByGroup: Map<String, Long>,
     localAppMinutes: Map<String, Long>,
+    blockStateForGroup: (TargetGroup) -> GroupBlockState,
+    onBlockToggle: (TargetGroup, Boolean) -> Unit,
+    onLimitToggle: (TargetGroup, Boolean) -> Unit,
     onNew: () -> Unit,
     onEdit: (TargetGroup) -> Unit,
     onDelete: (TargetGroup) -> Unit,
@@ -3187,6 +3354,9 @@ private fun MergedGroupsSection(
                     MergedGroupRow(
                         group = group,
                         usageSeconds = maxOf(usageByGroup[group.groupId] ?: 0L, localSeconds),
+                        blockState = blockStateForGroup(group),
+                        onBlockToggle = { next -> onBlockToggle(group, next) },
+                        onLimitToggle = { next -> onLimitToggle(group, next) },
                         onEdit = { onEdit(group) },
                         onDelete = { onDelete(group) },
                     )
@@ -3196,12 +3366,72 @@ private fun MergedGroupsSection(
     }
 }
 
+/** Aggregate block state of a merged group's non-permanent, locally resolvable members. */
+internal enum class GroupBlockState {
+    ALL_BLOCKED,
+    NONE_BLOCKED,
+    MIXED,
+}
+
+/**
+ * Block state of [members] against the stored [blockedApps]/[blockedWebsites] rows.
+ * Permanent members are excluded (stored `isPermanent` rows and the effective
+ * permanent sets), as are members with no local row to resolve against (e.g.
+ * remote-only targets); when nothing resolvable remains the result is
+ * [GroupBlockState.NONE_BLOCKED]. Member keys match case-insensitively, and
+ * website keys drop a leading `www.` via [normalizedMemberKey], mirroring
+ * `TargetGroupsRepository` normalization.
+ */
+internal fun mergedGroupBlockState(
+    members: List<TargetGroupMember>,
+    blockedApps: List<BlockedApp>,
+    blockedWebsites: List<BlockedWebsite>,
+    permanentPackages: Set<String> = emptySet(),
+    permanentDomains: Set<String> = emptySet(),
+): GroupBlockState {
+    var resolvable = 0
+    var blocked = 0
+    for (member in members) {
+        val key = normalizedMemberKey(member.targetKind, member.targetKey) ?: continue
+        when (member.targetKind.trim().lowercase()) {
+            "app" -> {
+                if (isPermanentPackage(key, permanentPackages)) continue
+                val row = blockedApps.firstOrNull { stored ->
+                    stored.packageName.trim().lowercase() == key
+                } ?: continue
+                if (row.isPermanent) continue
+                resolvable++
+                if (row.isBlocked) blocked++
+            }
+            "website" -> {
+                if (isPermanentDomain(key, permanentDomains)) continue
+                val row = blockedWebsites.firstOrNull { stored ->
+                    normalizedMemberKey("website", stored.domain) == key
+                } ?: continue
+                if (row.isPermanent) continue
+                resolvable++
+                if (row.isBlocked) blocked++
+            }
+            else -> continue
+        }
+    }
+    return when {
+        resolvable == 0 -> GroupBlockState.NONE_BLOCKED
+        blocked == 0 -> GroupBlockState.NONE_BLOCKED
+        blocked == resolvable -> GroupBlockState.ALL_BLOCKED
+        else -> GroupBlockState.MIXED
+    }
+}
+
 /** One merged group: combined today total, member chips and the combined limit line. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MergedGroupRow(
     group: TargetGroup,
     usageSeconds: Long,
+    blockState: GroupBlockState,
+    onBlockToggle: (Boolean) -> Unit,
+    onLimitToggle: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
@@ -3298,6 +3528,58 @@ private fun MergedGroupRow(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 2.dp),
                     )
+                }
+            }
+            // Shared flips: Block all drives every non-permanent member (checked only
+            // when all resolvables are blocked; Mixed renders unchecked + label),
+            // Limit parks/unparks the combined limit without touching its minutes.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "Block all",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                    )
+                    if (blockState == GroupBlockState.MIXED) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Mixed",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(
+                        checked = blockState == GroupBlockState.ALL_BLOCKED,
+                        onCheckedChange = onBlockToggle,
+                        modifier = Modifier.semantics {
+                            contentDescription = "Block all in ${group.name}"
+                        },
+                    )
+                }
+                if (limitMinutes != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Limit",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = limitActive,
+                            onCheckedChange = onLimitToggle,
+                            modifier = Modifier.semantics {
+                                contentDescription = "Limit for ${group.name}"
+                            },
+                        )
+                    }
                 }
             }
             Row(

@@ -226,6 +226,46 @@ try {
   await editGroup.getByRole("button", { name: "Cancel" }).click();
   assert.equal(await editGroup.count(), 0, "Edit dialog cancels cleanly");
 
+  // Merged-group shared toggles. Study group starts unblocked with a 60m limit
+  // on (Code Editor app + docs.google.com site, both currently allowed).
+  const studyBlock = page.getByRole("switch", { name: "Block all in Study group" });
+  await studyBlock.waitFor();
+  assert.equal(await studyBlock.getAttribute("aria-checked"), "false", "Study group Block switch starts off");
+  assert.doesNotMatch(await studyBlock.getAttribute("class") || "", /\b(on|mixed)\b/, "Study group Block switch starts neither on nor mixed");
+  await studyBlock.click();
+  await page.getByText(/Blocked merged group "Study group"\./).waitFor();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Block all in Study group"]')?.getAttribute("aria-checked") === "true");
+  assert.match(await studyBlock.getAttribute("class") || "", /\bon\b/, "Study group Block switch turns on after blocking all members");
+  assert.ok(await page.evaluate(() => window.__calls.some(x => x.kind === "mutation" && x.ref.includes("saveBlockedApps") && (x.args?.apps || []).some(a => a.packageName === "com.code.editor" && a.isBlocked === true))), "Group Block switch blocks member apps via saveBlockedApps");
+  assert.ok(await page.evaluate(() => window.__calls.some(x => x.kind === "mutation" && x.ref.includes("setBlockedWebsite") && x.args?.domain === "docs.google.com" && x.args?.isBlocked === true)), "Group Block switch blocks member websites via setBlockedWebsite");
+  await studyBlock.click();
+  await page.getByText(/Allowed merged group "Study group"\./).waitFor();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Block all in Study group"]')?.getAttribute("aria-checked") === "false");
+  assert.ok(await page.evaluate(() => window.__calls.some(x => x.kind === "mutation" && x.ref.includes("saveBlockedApps") && (x.args?.apps || []).some(a => a.packageName === "com.code.editor" && a.isBlocked === false))), "Group Block switch unblocks member apps via saveBlockedApps");
+  assert.ok(await page.evaluate(() => window.__calls.some(x => x.kind === "mutation" && x.ref.includes("setBlockedWebsite") && x.args?.domain === "docs.google.com" && x.args?.isBlocked === false)), "Group Block switch unblocks member websites via setBlockedWebsite");
+
+  // Limit switch persists limitEnabled immediately via saveGroups, minutes kept.
+  const studyLimit = page.getByRole("switch", { name: "Daily limit for Study group" });
+  assert.equal(await studyLimit.getAttribute("aria-checked"), "true", "Study group Limit switch starts on");
+  await studyLimit.click();
+  await page.getByText(/Daily limit paused for "Study group"\./).waitFor();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Daily limit for Study group"]')?.getAttribute("aria-checked") === "false");
+  assert.ok(await page.evaluate(() => window.__calls.some(x => x.kind === "mutation" && x.ref.includes("saveGroups") && (x.args?.groups || []).some(g => g.groupId === "study" && g.limitEnabled === false && g.dailyLimitMinutes === 60))), "Limit switch persists parked limit via saveGroups");
+  await studyLimit.click();
+  await page.getByText(/Daily limit resumed for "Study group"\./).waitFor();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Daily limit for Study group"]')?.getAttribute("aria-checked") === "true");
+  assert.ok(await page.evaluate(() => window.__calls.some(x => x.kind === "mutation" && x.ref.includes("saveGroups") && (x.args?.groups || []).some(g => g.groupId === "study" && g.limitEnabled === true && g.dailyLimitMinutes === 60))), "Limit switch resumes limit via saveGroups");
+
+  // Member delegation: the Code Editor row switch belongs to Study group, so
+  // one click blocks the whole group (its switch reaching all-blocked proves
+  // docs.google.com flipped too, not just the clicked member).
+  await page.getByRole("button", { name: "Block Code Editor" }).click();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Block all in Study group"]')?.getAttribute("aria-checked") === "true");
+  assert.ok(await page.evaluate(() => window.__calls.some(x => x.kind === "mutation" && x.ref.includes("setBlockedWebsite") && x.args?.domain === "docs.google.com" && x.args?.isBlocked === true)), "Member row toggle delegates to the whole merged group");
+  await studyBlock.click();
+  await page.getByText(/Allowed merged group "Study group"\./).waitFor();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Block all in Study group"]')?.getAttribute("aria-checked") === "false");
+
   // Permalock confirmation cancellation avoids even fixture persistence.
   await page.getByRole("button", { name: "Permalock", exact: true }).click();
   const select = page.getByRole("button", { name: /Select .* for permanent blocking/ }).first();
@@ -485,7 +525,7 @@ try {
   const report = {
     fixtureData: true,
     routes: ["five main tabs", "auth loading/signed-out", "configuration error", "ErrorBoundary", "Nuke confirm/active/check-in", "blocker boundary/limit/permanent/Frog", "browser repair supported/unsupported"],
-    interactions: ["timer start/pause", "manual work log", "app/site switch", "add website", "create/edit group", "Permalock confirmation cancel", "Settings category navigation", "Account back to Settings", "Boundaries Lock control", "Strict until-time form", "Nuke confirmation cancel", "check-in send", "browser repair extension action"],
+    interactions: ["timer start/pause", "manual work log", "app/site switch", "add website", "create/edit group", "merged-group Block/Limit switches and member delegation", "Permalock confirmation cancel", "Settings category navigation", "Account back to Settings", "Boundaries Lock control", "Strict until-time form", "Nuke confirmation cancel", "check-in send", "browser repair extension action"],
     widths, overflowChecks, shortDialogHeights: [720, 480], screenshots: true, runtimeErrors: errors,
   };
   await writeFile(path.join(out, "desktop-ui-results.json"), JSON.stringify(report, null, 2));

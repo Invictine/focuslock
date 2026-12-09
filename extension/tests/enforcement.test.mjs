@@ -42,7 +42,8 @@ vm.runInContext(await fs.readFile(new URL('../src/policy.js', import.meta.url), 
 context.self.FocusLockCloud = {
   async syncUsage() { return { ok: false, signedIn: false }; }, async activateNuke() {},
   async refreshAuth() {}, async getSnapshot() { return {}; }, async signOut() {},
-  async setWebsiteBlocked() { return { ok: true }; }, async getDashboard() { return {}; },
+  async setWebsiteBlocked() { return { ok: true }; }, async setAppsBlocked() { return { ok: true }; },
+  async getDashboard() { return {}; },
   async savePrefs() { return {}; }, async addWorkRecord() { return {}; }, async logFocusSession() { return {}; },
   async status() { return {}; },
 };
@@ -325,6 +326,12 @@ assert.equal((await send({ type: 'setSharedSite', domain: 'new.example', isBlock
 assert.equal((await send({ type: 'setSharedSite', domain: 'reddit.com', isBlocked: false }, extensionSender)).ok, false);
 assert.equal((await send({ type: 'focusGroupsSave', groups: [], updatedAt: fakeNow }, extensionSender)).ok, false);
 assert.equal(boundaryWrites, 1, 'Strict Mode permits only additive shared boundary writes');
+context.self.FocusLockCloud.setAppsBlocked = async () => { boundaryWrites++; return { ok: true }; };
+assert.equal((await send({ type: 'setSharedApps', packageNames: ['com.example.app'], isBlocked: true }, extensionSender)).ok, true,
+  'Strict Mode permits adding a shared blocked application');
+assert.equal((await send({ type: 'setSharedApps', packageNames: ['com.example.app'], isBlocked: false }, extensionSender)).ok, false,
+  'Strict Mode refuses unblocking a shared application before any cloud write');
+assert.equal(boundaryWrites, 2, 'Strict Mode permits only additive shared app writes');
 assert.equal(engine.verdictFor(active.url, savedState, fakeNow + 60_001).blocked, false,
   'The incoming commitment releases at its synced expiry');
 

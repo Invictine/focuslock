@@ -1121,6 +1121,35 @@ button {
   background: #ffffff;
 }
 
+/* Indeterminate (mixed member states): half-on track, knob centered. */
+.switch.mixed {
+  background: #454a75;
+  background: color-mix(in srgb, var(--fl-accent) 55%, #1c1c24);
+  border-color: transparent;
+}
+
+.switch.mixed span {
+  transform: translateX(8px);
+  background: #ffffff;
+}
+
+.group-limit-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--fl-on-surface-variant);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.group-limit-toggle input {
+  accent-color: var(--fl-accent);
+}
+
+.group-limit-toggle:has(input:disabled) {
+  opacity: 0.55;
+}
+
 .permanent-badge {
   display: inline-flex;
   align-items: center;

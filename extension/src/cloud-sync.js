@@ -761,6 +761,61 @@ async function setWebsiteBlocked(domain, isBlocked) {
   return { signedIn: true, ok: true };
 }
 
+// There is no per-app mutation (unlike focus:setBlockedWebsite), so app toggles
+// use the whole-list focus:saveBlockedApps guarded the way sharedRules saves
+// schedules/limits: fetch the fresh configuration, merge only the requested
+// toggles into the server-known list (preserving every other row and field),
+// and send the version we read as updatedAt. A concurrent device write then
+// lands as applied:false instead of being overwritten by a stale snapshot.
+// Deliberately never queued offline: a stale whole-list snapshot must not
+// flush later over newer app boundaries.
+async function setAppsBlocked(packageNames, isBlocked) {
+  const identity = await cloudClient();
+  if (!identity.session || !identity.user) return { signedIn: false, ok: false };
+  const targets = [...new Set((Array.isArray(packageNames) ? packageNames : [])
+    .map((name) => String(name || '').trim()).filter(Boolean))];
+  if (!targets.length) throw new Error('Choose an application first');
+  const targetKeys = new Set(targets.map((name) => name.toLowerCase()));
+  const userId = identity.user.id;
+  const auth = await authContext(userId, identity.session);
+  if (!auth) return { signedIn: false, ok: false };
+  const config = await callConvex('query', 'focus:getConfiguration', {}, auth.authToken);
+  await assertIdentity(userId, identity.session);
+  const strict = config?.prefs?.strictMode === true
+    && (!config.prefs.strictEndsAt || config.prefs.strictEndsAt > Date.now());
+  if (strict && isBlocked !== true) {
+    throw new Error('Strict Mode is active. Existing boundaries cannot be weakened.');
+  }
+  const serverApps = Array.isArray(config?.apps) ? config.apps : [];
+  const knownKeys = new Set(serverApps.map((app) => String(app.packageName || '').trim().toLowerCase()));
+  let changed = 0;
+  const apps = serverApps.map((app) => {
+    const packageName = String(app.packageName || '').trim();
+    const clean = {
+      packageName,
+      appName: typeof app.appName === 'string' ? app.appName : packageName,
+      isBlocked: Boolean(app.isBlocked),
+      category: typeof app.category === 'string' ? app.category : 'App',
+      ...(app.specificShortsOnly !== undefined ? { specificShortsOnly: Boolean(app.specificShortsOnly) } : {}),
+    };
+    if (packageName && targetKeys.has(packageName.toLowerCase()) && clean.isBlocked !== Boolean(isBlocked)) {
+      clean.isBlocked = Boolean(isBlocked);
+      changed += 1;
+    }
+    return clean;
+  }).filter((app) => app.packageName);
+  const skipped = targets.filter((name) => !knownKeys.has(name.toLowerCase())).length;
+  if (changed) {
+    const result = await callConvex('mutation', 'focus:saveBlockedApps',
+      { apps, updatedAt: Number(config?.appsUpdatedAt) || 0 }, auth.authToken);
+    await assertIdentity(userId, identity.session);
+    if (result?.applied === false) {
+      throw new Error('Another device changed your app boundaries. Sync again before retrying.');
+    }
+  }
+  return { signedIn: true, ok: true, changed, skipped };
+}
+
 async function getSnapshot(state, shouldSync) {
   const clerk = await cloudClient();
   const auth = await authContext();
@@ -969,5 +1024,5 @@ async function sharedRules(message) {
 self.FocusLockCloud = {
   startLivePolicy, ensureLivePolicy, livePolicyStatus,
   syncUsage, getSnapshot, signOut, status, refreshAuth, isAuthUrl,
-  getDashboard, addWorkRecord, logFocusSession, savePrefs, saveGroups, setWebsiteBlocked, activateNuke, guardian, sharedRules,
+  getDashboard, addWorkRecord, logFocusSession, savePrefs, saveGroups, setWebsiteBlocked, setAppsBlocked, activateNuke, guardian, sharedRules,
 };

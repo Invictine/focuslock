@@ -586,6 +586,40 @@ await assert.rejects(() => cloud.setWebsiteBlocked('existing.test', false), /Str
 assert.equal(calls.filter(call => call.path === 'focus:setBlockedWebsite').length, blockedMutationsBeforeUnblock);
 rulesConfig = null;
 
+// Whole-list app writes merge into the fresh configuration under the read
+// version: other rows/fields survive, server fields are stripped, unknown
+// packages are skipped, Strict rejects unblocks before any mutation, and a
+// newer-version applied:false surfaces instead of overwriting.
+rulesConfig = {
+  prefs: { strictMode: true, strictEndsAt: Date.now() + 60_000 },
+  apps: [
+    { _id: 'app1', userId: 'A', packageName: 'com.example.one', appName: 'One', isBlocked: false, category: 'Social', specificShortsOnly: true, updatedAt: 10 },
+    { _id: 'app2', userId: 'A', packageName: 'com.example.two', appName: 'Two', isBlocked: true, category: 'Video', updatedAt: 10 },
+  ],
+  appsUpdatedAt: 100,
+};
+await cloud.setAppsBlocked(['com.example.one', 'com.example.unknown'], true);
+let appsMutation = calls.filter(call => call.path === 'focus:saveBlockedApps').at(-1);
+assert.equal(appsMutation.args.updatedAt, 100, 'App writes send the read version for optimistic concurrency');
+assert.deepEqual(appsMutation.args.apps, [
+  { packageName: 'com.example.one', appName: 'One', isBlocked: true, category: 'Social', specificShortsOnly: true },
+  { packageName: 'com.example.two', appName: 'Two', isBlocked: true, category: 'Video' },
+], 'App writes preserve server rows/metadata, strip server fields, and skip unknown packages');
+const appMutationsBeforeUnblock = calls.filter(call => call.path === 'focus:saveBlockedApps').length;
+await assert.rejects(() => cloud.setAppsBlocked(['com.example.two'], false), /Strict Mode/,
+  'Strict Mode rejects shared app unblocking before any mutation');
+assert.equal(calls.filter(call => call.path === 'focus:saveBlockedApps').length, appMutationsBeforeUnblock);
+rulesConfig = {
+  prefs: { strictMode: false },
+  apps: rulesConfig.apps,
+  appsUpdatedAt: 100,
+};
+rejectMutationPath = 'focus:saveBlockedApps';
+await assert.rejects(() => cloud.setAppsBlocked(['com.example.one'], true), /Another device changed your app boundaries/,
+  'A newer app-boundaries version is reported instead of overwritten');
+rejectMutationPath = '';
+rulesConfig = null;
+
 // A stale cloud write stays queued and is reported as unapplied to the caller.
 rejectMutationPath = 'focus:setBlockedWebsite';
 await assert.rejects(() => cloud.setWebsiteBlocked('stale.test', true), /cloud kept a newer website or preference setting/i);
