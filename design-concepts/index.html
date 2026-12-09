@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FocusLock desktop — 5 redesign directions</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #ffffff; color: #222222; font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; font-size: 14px; line-height: 1.45; }
+  header { padding: 16px 20px 0 20px; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 4px 0; }
+  .sub { color: #666666; margin: 0 0 14px 0; }
+  .switcher { display: flex; flex-wrap: wrap; gap: 0; border-top: 1px solid #cccccc; border-bottom: 1px solid #cccccc; padding: 0 20px; background: #f5f5f5; }
+  .switcher button { font: inherit; background: none; border: 0; border-bottom: 2px solid transparent; padding: 10px 12px; cursor: pointer; color: #333333; }
+  .switcher button:hover { background: #eeeeee; }
+  .switcher button[aria-selected="true"] { border-bottom-color: #222222; font-weight: 600; background: #ffffff; }
+  .switcher button:focus-visible { outline: 2px solid #005fcc; outline-offset: -2px; }
+  .desc { padding: 12px 20px; border-bottom: 1px solid #dddddd; background: #ffffff; }
+  .desc h2 { font-size: 15px; margin: 0 0 2px 0; font-weight: 600; }
+  .desc p { margin: 0; color: #444444; }
+  .frame-wrap { padding: 0; }
+  iframe { display: block; width: 100%; height: calc(100vh - 190px); min-height: 420px; border: 0; background: #ffffff; }
+  noscript p { padding: 12px 20px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>FocusLock desktop — 5 redesign directions</h1>
+  <p class="sub">Pick a direction to preview. Use the buttons below or append <code>?v=1</code> to <code>?v=5</code> to the URL.</p>
+</header>
+
+<nav class="switcher" role="tablist" aria-label="Redesign directions">
+  <button type="button" role="tab" id="tab-v1" aria-selected="true" aria-controls="viewer" data-v="1" data-src="v1-swiss.html" data-title="V1 Swiss International">V1 Swiss International</button>
+  <button type="button" role="tab" id="tab-v2" aria-selected="false" tabindex="-1" aria-controls="viewer" data-v="2" data-src="v2-terminal.html" data-title="V2 Field Terminal">V2 Field Terminal</button>
+  <button type="button" role="tab" id="tab-v3" aria-selected="false" tabindex="-1" aria-controls="viewer" data-v="3" data-src="v3-ledger.html" data-title="V3 Paper Ledger">V3 Paper Ledger</button>
+  <button type="button" role="tab" id="tab-v4" aria-selected="false" tabindex="-1" aria-controls="viewer" data-v="4" data-src="v4-quiet.html" data-title="V4 Quiet Utility">V4 Quiet Utility</button>
+  <button type="button" role="tab" id="tab-v5" aria-selected="false" tabindex="-1" aria-controls="viewer" data-v="5" data-src="v5-protool.html" data-title="V5 Dense Pro Tool">V5 Dense Pro Tool</button>
+</nav>
+
+<section class="desc" aria-live="polite">
+  <h2 id="desc-title">V1 Swiss International</h2>
+  <p id="desc-text">Grid, rules and type — editorial and disciplined. Best for: editorial, disciplined, print-like clarity.</p>
+</section>
+
+<div class="frame-wrap">
+  <iframe id="viewer" title="V1 Swiss International prototype" src="v1-swiss.html"></iframe>
+</div>
+<noscript><p>Enable JavaScript to switch prototypes, or open the files directly: v1-swiss.html, v2-terminal.html, v3-ledger.html, v4-quiet.html, v5-protool.html.</p></noscript>
+
+<script>
+(function () {
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('[data-v]'));
+  var frame = document.getElementById('viewer');
+  var descTitle = document.getElementById('desc-title');
+  var descText = document.getElementById('desc-text');
+  var descriptions = {
+    '1': 'Grid, rules and type — editorial and disciplined. Best for: editorial, disciplined, print-like clarity.',
+    '2': 'Instrument panel in amber mono — status at a glance. Best for: equipment feel, status-at-a-glance power users.',
+    '3': 'Analog day-book on paper. Best for: calm, human, anti-software feel.',
+    '4': 'MUJI-style restraint, quiet spacing. Best for: a focus tool that doesn\u2019t steal focus.',
+    '5': 'Classic pro-app tables and status bar. Best for: density, keyboard-first, zero fluff.'
+  };
+
+  function select(tab, focus) {
+    tabs.forEach(function (t) {
+      var on = t === tab;
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+      t.tabIndex = on ? 0 : -1;
+    });
+    frame.src = tab.getAttribute('data-src');
+    frame.title = tab.getAttribute('data-title') + ' prototype';
+    descTitle.textContent = tab.getAttribute('data-title');
+    descText.textContent = descriptions[tab.getAttribute('data-v')] || '';
+    try {
+      var url = new URL(window.location.href);
+      url.searchParams.set('v', tab.getAttribute('data-v'));
+      history.replaceState(null, '', url.toString());
+    } catch (e) {}
+    if (focus) tab.focus();
+  }
+
+  tabs.forEach(function (tab, i) {
+    tab.addEventListener('click', function () { select(tab, false); });
+    tab.addEventListener('keydown', function (e) {
+      var idx = null;
+      if (e.key === 'ArrowRight') idx = (i + 1) % tabs.length;
+      else if (e.key === 'ArrowLeft') idx = (i - 1 + tabs.length) % tabs.length;
+      else if (e.key === 'Home') idx = 0;
+      else if (e.key === 'End') idx = tabs.length - 1;
+      if (idx !== null) { e.preventDefault(); select(tabs[idx], true); }
+    });
+  });
+
+  var wanted = null;
+  try { wanted = new URLSearchParams(window.location.search).get('v'); } catch (e) {}
+  if (wanted && /^[1-5]$/.test(wanted)) {
+    var initial = document.querySelector('[data-v="' + wanted + '"]');
+    if (initial) select(initial, false);
+  }
+})();
+</script>
+</body>
+</html>

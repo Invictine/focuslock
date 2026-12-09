@@ -1,0 +1,1061 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FocusLock — Field Terminal</title>
+<style>
+  * { box-sizing: border-box; border-radius: 0 !important; margin: 0; padding: 0; }
+  html, body { background: #161513; }
+  body {
+    font-family: Consolas, "Cascadia Mono", "SF Mono", ui-monospace, "Courier New", monospace;
+    color: #EDE6D6;
+    font-size: 14px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+  body.large-text { font-size: 16.5px; }
+  button {
+    font-family: inherit;
+    color: inherit;
+    background: none;
+    border: none;
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid #FFB000;
+    outline-offset: 2px;
+  }
+  .shell {
+    width: min(1280px, 100%);
+    margin: 0 auto;
+    min-height: 100vh;
+    display: flex;
+    border-left: 1px solid #3A352E;
+    border-right: 1px solid #3A352E;
+    background: #161513;
+    overflow-x: hidden;
+  }
+
+  /* ============ LEFT INSTRUMENT COLUMN ============ */
+  .rail {
+    width: 230px;
+    flex: 0 0 230px;
+    border-right: 1px solid #3A352E;
+    background: #1E1B18;
+    display: flex;
+    flex-direction: column;
+    padding: 18px 14px 14px;
+  }
+  .wordmark {
+    font-size: 21px;
+    font-weight: 700;
+    letter-spacing: .06em;
+    color: #EDE6D6;
+    line-height: 1.15;
+  }
+  .wordmark .amber { color: #F0A500; }
+  .wordmark-sub {
+    margin-top: 5px;
+    font-size: 10px;
+    color: #9A9184;
+    letter-spacing: .14em;
+  }
+  .wordmark-rule {
+    height: 8px;
+    border-bottom: 1px solid #3A352E;
+    margin-bottom: 14px;
+    position: relative;
+  }
+  .wordmark-rule::after {
+    content: "";
+    position: absolute;
+    left: 0; bottom: -1px;
+    width: 56px; height: 3px;
+    background: #F0A500;
+  }
+  .user-readout {
+    border: 1px solid #3A352E;
+    padding: 10px 11px;
+    margin-bottom: 16px;
+    font-size: 12.5px;
+  }
+  .user-readout .name { color: #EDE6D6; font-weight: 700; font-size: 14px; }
+  .user-readout .date { color: #9A9184; margin-top: 2px; }
+  .user-readout .credit-line { color: #9A9184; margin-top: 6px; font-size: 11.5px; }
+  .user-readout .credit-val { color: #FFB000; }
+
+  .rail-label {
+    font-size: 10px;
+    color: #9A9184;
+    letter-spacing: .18em;
+    margin-bottom: 7px;
+  }
+  nav.tabs { display: flex; flex-direction: column; gap: 6px; }
+  .tab-btn {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    text-align: left;
+    border: 1px solid #3A352E;
+    background: #161513;
+    color: #9A9184;
+    padding: 10px 11px;
+    font-size: 12px;
+    letter-spacing: .1em;
+    transition: color .12s, background .12s, border-color .12s;
+  }
+  .tab-btn .idx { color: #F0A500; font-weight: 700; }
+  .tab-btn:hover { color: #EDE6D6; border-color: #9A9184; }
+  .tab-btn.active {
+    background: #F0A500;
+    border-color: #F0A500;
+    color: #161513;
+    font-weight: 700;
+  }
+  .tab-btn.active .idx { color: #161513; }
+  .tab-btn .tab-state { margin-left: auto; font-size: 9px; color: #9A9184; letter-spacing: .08em; }
+  .tab-btn.active .tab-state { color: #161513; }
+
+  .rail-status {
+    margin-top: auto;
+    border: 1px solid #3A352E;
+    padding: 11px;
+    font-size: 11.5px;
+  }
+  .rail-status .rs-head {
+    font-size: 10px;
+    letter-spacing: .18em;
+    color: #9A9184;
+    border-bottom: 1px solid #3A352E;
+    padding-bottom: 7px;
+    margin-bottom: 9px;
+    display: flex;
+    justify-content: space-between;
+  }
+  .rs-row { display: flex; justify-content: space-between; align-items: baseline; padding: 3px 0; }
+  .rs-row .k { color: #9A9184; font-size: 10.5px; letter-spacing: .08em; }
+  .rs-row .v { color: #EDE6D6; }
+  .rs-row .v.amber { color: #FFB000; font-weight: 700; }
+  .rs-credit {
+    font-size: 20px;
+    color: #FFB000;
+    font-weight: 700;
+    letter-spacing: .04em;
+    padding: 6px 0 2px;
+  }
+  .rs-credit-sub { color: #9A9184; font-size: 10.5px; padding-bottom: 8px; border-bottom: 1px solid #3A352E; margin-bottom: 8px; }
+  .led {
+    display: inline-block;
+    width: 9px; height: 9px;
+    background: #161513;
+    border: 1px solid #3A352E;
+    vertical-align: baseline;
+    margin-right: 6px;
+  }
+  .led.on { background: #F0A500; border-color: #F0A500; }
+  .signal {
+    display: flex;
+    align-items: flex-end;
+    gap: 4px;
+    height: 20px;
+    margin-top: 8px;
+  }
+  .signal i { display: block; width: 12px; background: #3A352E; }
+  .signal i.on { background: #F0A500; }
+  .signal i:nth-child(1) { height: 5px; }
+  .signal i:nth-child(2) { height: 9px; }
+  .signal i:nth-child(3) { height: 13px; }
+  .signal i:nth-child(4) { height: 17px; }
+  .signal i:nth-child(5) { height: 20px; }
+  .signal-label { font-size: 9.5px; color: #9A9184; letter-spacing: .12em; margin-top: 4px; }
+
+  /* ============ MAIN ============ */
+  .main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 16px 18px 0;
+  }
+  .main-top-line {
+    display: flex;
+    justify-content: space-between;
+    font-size: 10.5px;
+    color: #9A9184;
+    letter-spacing: .12em;
+    padding-bottom: 10px;
+  }
+  .main-top-line .amber { color: #FFB000; }
+
+  /* Corner-ticked instrument panels */
+  .panel {
+    position: relative;
+    background: #1E1B18;
+    border: 1px solid #3A352E;
+    padding: 15px 16px 16px;
+  }
+  .panel::before {
+    content: "";
+    position: absolute;
+    top: -1px; left: -1px;
+    width: 15px; height: 15px;
+    border-top: 2px solid #F0A500;
+    border-left: 2px solid #F0A500;
+    pointer-events: none;
+  }
+  .panel::after {
+    content: "";
+    position: absolute;
+    bottom: -1px; right: -1px;
+    width: 15px; height: 15px;
+    border-bottom: 2px solid #F0A500;
+    border-right: 2px solid #F0A500;
+    pointer-events: none;
+  }
+  .panel-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    border-bottom: 1px solid #3A352E;
+    padding-bottom: 9px;
+    margin-bottom: 13px;
+  }
+  .panel-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: .2em;
+    color: #EDE6D6;
+  }
+  .panel-title .no { color: #F0A500; margin-right: 8px; }
+  .panel-meta { font-size: 10.5px; color: #9A9184; letter-spacing: .06em; }
+  .panel-meta .amber { color: #FFB000; }
+
+  /* FROG banner */
+  .frog {
+    position: relative;
+    background: #1E1B18;
+    border: 1px solid #3A352E;
+    border-left: 8px solid #F0A500;
+    padding: 13px 16px;
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    margin-bottom: 14px;
+  }
+  .frog::before {
+    content: "";
+    position: absolute;
+    top: -1px; right: -1px;
+    width: 15px; height: 15px;
+    border-top: 2px solid #F0A500;
+    border-right: 2px solid #F0A500;
+    pointer-events: none;
+  }
+  .frog-label { font-size: 10px; letter-spacing: .2em; color: #F0A500; font-weight: 700; margin-bottom: 3px; }
+  .frog-title { font-size: 19px; color: #EDE6D6; font-weight: 700; line-height: 1.25; }
+  .frog-sub { font-size: 12px; color: #9A9184; margin-top: 2px; }
+  .frog-status {
+    margin-left: auto;
+    text-align: right;
+    flex-shrink: 0;
+  }
+  .frog-status .fs-k { font-size: 9.5px; letter-spacing: .16em; color: #9A9184; }
+  .frog-status .fs-v { font-size: 13px; font-weight: 700; color: #FFB000; letter-spacing: .06em; margin-top: 2px; }
+
+  .grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+    margin-bottom: 14px;
+  }
+  [hidden] { display: none !important; }
+
+  /* Timer */
+  .timer-readout {
+    font-size: 64px;
+    line-height: 1;
+    font-weight: 700;
+    color: #FFB000;
+    letter-spacing: .03em;
+    padding: 8px 0 4px;
+    font-variant-numeric: tabular-nums;
+  }
+  .cursor-block {
+    display: inline-block;
+    width: 26px; height: 10px;
+    background: #FFB000;
+    margin-left: 10px;
+    vertical-align: baseline;
+  }
+  body.large-text .timer-readout { font-size: 76px; }
+  @media (prefers-reduced-motion: no-preference) {
+    .cursor-block { animation: blink 1s steps(1) infinite; }
+    @keyframes blink { 0%, 55% { opacity: 1; } 56%, 100% { opacity: 0; } }
+  }
+  .timer-sub { color: #9A9184; font-size: 12px; margin-bottom: 14px; }
+  .timer-sub .amber { color: #FFB000; }
+  .segbar-css { display: flex; gap: 4px; margin-bottom: 6px; }
+  .segbar-css i {
+    flex: 1;
+    height: 14px;
+    border: 1px solid #3A352E;
+    background: #161513;
+    display: block;
+  }
+  .segbar-css i.on { background: #F0A500; border-color: #F0A500; }
+  .seg-scale { display: flex; justify-content: space-between; font-size: 9.5px; color: #9A9184; margin-bottom: 14px; }
+  .timer-stats {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    border: 1px solid #3A352E;
+    margin-bottom: 14px;
+  }
+  .timer-stats .stat { padding: 8px 10px; }
+  .timer-stats .stat + .stat { border-left: 1px solid #3A352E; }
+  .stat .sk { font-size: 9.5px; color: #9A9184; letter-spacing: .12em; }
+  .stat .sv { font-size: 15px; color: #EDE6D6; margin-top: 1px; font-variant-numeric: tabular-nums; }
+  .stat .sv.amber { color: #FFB000; font-weight: 700; }
+  .btn-row { display: flex; gap: 8px; }
+  .btn {
+    border: 1px solid #9A9184;
+    background: #161513;
+    color: #EDE6D6;
+    padding: 11px 18px;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: .14em;
+    transition: background .12s, color .12s, border-color .12s;
+  }
+  .btn:hover { border-color: #EDE6D6; }
+  .btn.active { background: #F0A500; border-color: #F0A500; color: #161513; }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn.ghost { color: #9A9184; border-color: #3A352E; font-weight: 400; }
+
+  /* Tasks */
+  .task-row {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    width: 100%;
+    text-align: left;
+    border: 1px solid #3A352E;
+    background: #161513;
+    padding: 11px 12px;
+    margin-bottom: 7px;
+    font-size: 13.5px;
+    color: #EDE6D6;
+    transition: border-color .12s;
+  }
+  .task-row:hover { border-color: #9A9184; }
+  .task-box {
+    flex-shrink: 0;
+    width: 20px; height: 20px;
+    border: 1px solid #9A9184;
+    color: #161513;
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 18px;
+    text-align: center;
+    background: #1E1B18;
+  }
+  .task-row.done .task-box { background: #F0A500; border-color: #F0A500; }
+  .task-row .task-name { flex: 1; min-width: 0; }
+  .task-row.done .task-name { color: #9A9184; text-decoration: line-through; }
+  .task-pri {
+    flex-shrink: 0;
+    font-size: 10.5px;
+    border: 1px solid #F0A500;
+    color: #FFB000;
+    padding: 2px 7px;
+    letter-spacing: .06em;
+  }
+  .task-row.done .task-pri { border-color: #3A352E; color: #9A9184; }
+  .task-state { flex-shrink: 0; font-size: 10px; color: #9A9184; letter-spacing: .1em; width: 52px; text-align: right; }
+  .task-row.done .task-state { color: #FFB000; }
+  .task-foot { font-size: 11px; color: #9A9184; margin-top: 4px; }
+  .task-foot .amber { color: #FFB000; }
+
+  /* Usage readout rows */
+  .usage-row {
+    display: grid;
+    grid-template-columns: 150px 1fr 86px 92px;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 2px;
+    border-bottom: 1px solid #3A352E;
+    font-size: 13px;
+  }
+  .usage-row:last-child { border-bottom: none; padding-bottom: 2px; }
+  .usage-name { color: #EDE6D6; }
+  .usage-name .src { display: block; font-size: 10px; color: #9A9184; margin-top: 1px; }
+  .mono-bar { font-size: 15px; letter-spacing: 1px; white-space: nowrap; overflow: hidden; }
+  .mono-bar .fill { color: #F0A500; }
+  .mono-bar .empty { color: #3A352E; }
+  .mono-bar.dim .fill { color: #9A9184; }
+  .usage-time { color: #EDE6D6; font-variant-numeric: tabular-nums; }
+  .usage-time .u { color: #9A9184; font-size: 11px; }
+  .chip {
+    font-size: 10px;
+    letter-spacing: .1em;
+    text-align: center;
+    padding: 4px 0;
+    border: 1px solid #3A352E;
+    color: #9A9184;
+  }
+  .chip.blocked { border-color: #F0A500; color: #FFB000; font-weight: 700; background: #161513; }
+  .chip.allowed { border-color: #9A9184; color: #EDE6D6; }
+
+  /* Generic readout table rows (boundaries / account) */
+  .readout-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 11px 2px;
+    border-bottom: 1px solid #3A352E;
+    font-size: 13.5px;
+  }
+  .readout-row:last-child { border-bottom: none; }
+  .readout-row .rk { color: #9A9184; font-size: 11px; letter-spacing: .08em; width: 110px; flex-shrink: 0; }
+  .readout-row .rv { color: #EDE6D6; flex: 1; min-width: 0; }
+  .readout-row .rv .sub { color: #9A9184; font-size: 11.5px; }
+  .sub-block-title {
+    font-size: 10.5px;
+    letter-spacing: .18em;
+    color: #F0A500;
+    font-weight: 700;
+    margin: 16px 0 4px;
+  }
+  .sub-block-title:first-child { margin-top: 0; }
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px; }
+
+  /* Permalock */
+  .perm-banner {
+    border: 1px solid #F0A500;
+    background: #161513;
+    color: #FFB000;
+    font-weight: 700;
+    letter-spacing: .1em;
+    font-size: 14px;
+    padding: 14px 16px;
+    margin-bottom: 14px;
+    display: flex;
+    gap: 12px;
+    align-items: center;
+  }
+  .perm-seal {
+    flex-shrink: 0;
+    border: 1px solid #F0A500;
+    color: #FFB000;
+    font-size: 10px;
+    letter-spacing: .12em;
+    padding: 5px 9px;
+    font-weight: 700;
+  }
+  .perm-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    border: 1px solid #3A352E;
+    border-left: 5px solid #F0A500;
+    background: #161513;
+    padding: 13px 14px;
+    margin-bottom: 8px;
+  }
+  .perm-row .host { font-size: 16px; color: #EDE6D6; font-weight: 700; flex: 1; }
+  .perm-row .host .sub { display: block; font-size: 11px; color: #9A9184; font-weight: 400; margin-top: 1px; }
+  .perm-tag { font-size: 10px; letter-spacing: .12em; font-weight: 700; color: #161513; background: #F0A500; padding: 5px 10px; flex-shrink: 0; }
+  .perm-note { font-size: 12px; color: #9A9184; margin-top: 10px; line-height: 1.6; }
+  .perm-note .amber { color: #FFB000; }
+
+  /* Settings toggles — chunky square LED switches */
+  .setting-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 13px 2px;
+    border-bottom: 1px solid #3A352E;
+  }
+  .setting-row:last-child { border-bottom: none; }
+  .setting-info { flex: 1; min-width: 0; }
+  .setting-name { font-size: 14.5px; color: #EDE6D6; font-weight: 700; }
+  .setting-desc { font-size: 11.5px; color: #9A9184; margin-top: 2px; }
+  .setting-status { font-size: 11px; letter-spacing: .12em; color: #9A9184; width: 108px; text-align: right; flex-shrink: 0; }
+  .setting-status.on { color: #FFB000; font-weight: 700; }
+  .switch {
+    flex-shrink: 0;
+    width: 58px; height: 30px;
+    border: 1px solid #9A9184;
+    background: #161513;
+    position: relative;
+    transition: border-color .12s;
+  }
+  .switch:hover { border-color: #EDE6D6; }
+  .switch .knob {
+    position: absolute;
+    top: 3px; left: 3px;
+    width: 22px; height: 22px;
+    border: 1px solid #9A9184;
+    background: #1E1B18;
+    transition: left .12s, background .12s, border-color .12s;
+  }
+  .switch .s-led {
+    position: absolute;
+    top: 11px; right: 8px;
+    width: 8px; height: 8px;
+    background: #3A352E;
+  }
+  .switch[aria-checked="true"] { border-color: #F0A500; }
+  .switch[aria-checked="true"] .knob { left: 31px; background: #F0A500; border-color: #F0A500; }
+  .switch[aria-checked="true"] .s-led { background: #FFB000; }
+
+  /* Account */
+  .acct-big { font-size: 22px; font-weight: 700; color: #EDE6D6; }
+  .acct-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px; }
+  .signout-btn {
+    border: 1px solid #9A9184;
+    background: #161513;
+    color: #EDE6D6;
+    padding: 11px 20px;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: .14em;
+    margin-top: 12px;
+  }
+  .signout-btn:hover { border-color: #F0A500; color: #FFB000; }
+  .signout-btn.queued { background: #F0A500; border-color: #F0A500; color: #161513; }
+
+  /* Footer console line */
+  .console-footer {
+    margin-top: auto;
+    border-top: 1px solid #3A352E;
+    padding: 11px 2px 14px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    font-size: 11px;
+    letter-spacing: .08em;
+    color: #9A9184;
+  }
+  .console-footer .amber { color: #FFB000; font-weight: 700; }
+  .console-footer .sep { color: #3A352E; }
+
+  @media (max-width: 920px) {
+    .grid-2, .two-col, .acct-grid { grid-template-columns: 1fr; }
+    .usage-row { grid-template-columns: 120px 1fr 76px 84px; }
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+
+  <!-- ============ LEFT INSTRUMENT COLUMN ============ -->
+  <aside class="rail">
+    <div class="wordmark">FOCUS<span class="amber">LOCK</span></div>
+    <div class="wordmark-sub">FIELD TERMINAL · UNIT 02</div>
+    <div class="wordmark-rule"></div>
+
+    <div class="user-readout">
+      <div class="name">Alex R.</div>
+      <div class="date">Tue 9 Dec</div>
+      <div class="credit-line">CREDIT <span class="credit-val">02:03:00</span></div>
+    </div>
+
+    <div class="rail-label">MODE SELECT</div>
+    <nav class="tabs" role="tablist" aria-label="Main modes">
+      <button type="button" class="tab-btn active" role="tab" id="tab-overview" aria-selected="true" aria-controls="panel-overview" data-tab="overview">
+        <span class="idx">01</span> OVERVIEW <span class="tab-state">READY</span>
+      </button>
+      <button type="button" class="tab-btn" role="tab" id="tab-boundaries" aria-selected="false" aria-controls="panel-boundaries" data-tab="boundaries">
+        <span class="idx">02</span> BOUNDARIES <span class="tab-state">3 SITE</span>
+      </button>
+      <button type="button" class="tab-btn" role="tab" id="tab-permalock" aria-selected="false" aria-controls="panel-permalock" data-tab="permalock">
+        <span class="idx">03</span> PERMALOCK <span class="tab-state">SEALED</span>
+      </button>
+      <button type="button" class="tab-btn" role="tab" id="tab-settings" aria-selected="false" aria-controls="panel-settings" data-tab="settings">
+        <span class="idx">04</span> SETTINGS <span class="tab-state">CFG</span>
+      </button>
+      <button type="button" class="tab-btn" role="tab" id="tab-account" aria-selected="false" aria-controls="panel-account" data-tab="account">
+        <span class="idx">05</span> ACCOUNT <span class="tab-state">USER</span>
+      </button>
+    </nav>
+
+    <div class="rail-status">
+      <div class="rs-head"><span>DEVICE STATUS</span><span>CH-01</span></div>
+      <div class="rs-row"><span class="k">DEVICE</span><span class="v">Review PC</span></div>
+      <div class="rs-row"><span class="k">SYNC</span><span class="v"><span class="led on" aria-hidden="true"></span>SYNCED</span></div>
+      <div class="rs-row"><span class="k">FROG</span><span class="v amber">BLOCK ACTIVE</span></div>
+      <div class="rs-credit">02:03:00</div>
+      <div class="rs-credit-sub">FOCUS CREDIT REMAINING · 7380s</div>
+      <div class="signal" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i></div>
+      <div class="signal-label">SIGNAL ▮▮▮▮▯ LINK</div>
+    </div>
+  </aside>
+
+  <!-- ============ MAIN ============ -->
+  <main class="main">
+    <div class="main-top-line">
+      <span>FOCUSLOCK // FIELD TERMINAL</span>
+      <span>TUE 9 DEC · <span class="amber">ALEX R.</span> · REVIEW PC</span>
+    </div>
+
+    <!-- FROG priority banner -->
+    <div class="frog">
+      <div>
+        <div class="frog-label">FROG — DAILY PRIORITY</div>
+        <div class="frog-title">Finish TickTick sync review</div>
+        <div class="frog-sub">Blocking active until done.</div>
+      </div>
+      <div class="frog-status">
+        <div class="fs-k">STATUS</div>
+        <div class="fs-v">FROG BLOCK ACTIVE</div>
+      </div>
+    </div>
+
+    <!-- ===== PANEL 01 · OVERVIEW ===== -->
+    <section id="panel-overview" role="tabpanel" aria-labelledby="tab-overview">
+      <div class="grid-2">
+
+        <div class="panel">
+          <div class="panel-head">
+            <div class="panel-title"><span class="no">01.1</span>SESSION COUNTER</div>
+            <div class="panel-meta">CH-A · <span class="amber" id="timerState">STANDBY</span></div>
+          </div>
+          <div class="timer-readout"><span id="timerDisplay">25:00</span><span class="cursor-block" aria-hidden="true"></span></div>
+          <div class="timer-sub">Focus session · 25 min · <span class="amber" id="timerState2">STANDBY — PRESS START</span></div>
+          <div class="segbar-css" id="segBar" aria-hidden="true"></div>
+          <div class="seg-scale"><span>00:00 ELAPSED</span><span>████ SEGMENTED PROGRESS</span><span>25:00 FULL</span></div>
+          <div class="timer-stats">
+            <div class="stat"><div class="sk">REMAINING</div><div class="sv amber" id="statRemaining">25:00</div></div>
+            <div class="stat"><div class="sk">ELAPSED</div><div class="sv" id="statElapsed">00:00</div></div>
+            <div class="stat"><div class="sk">CREDIT LEFT</div><div class="sv">02:03</div></div>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn" id="btnStart" aria-pressed="false">▶ START</button>
+            <button type="button" class="btn" id="btnPause" aria-pressed="false" disabled>❚❚ PAUSE</button>
+            <button type="button" class="btn ghost" id="btnReset">RESET</button>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <div class="panel-title"><span class="no">01.2</span>TASK QUEUE</div>
+            <div class="panel-meta" id="taskMeta">03 OPEN · 01 DONE</div>
+          </div>
+          <div id="taskList">
+            <button type="button" class="task-row" aria-pressed="false" data-task>
+              <span class="task-box" aria-hidden="true"></span>
+              <span class="task-name">Ship TickTick Desktop Sync</span>
+              <span class="task-pri">P5</span>
+              <span class="task-state">OPEN</span>
+            </button>
+            <button type="button" class="task-row" aria-pressed="false" data-task>
+              <span class="task-box" aria-hidden="true"></span>
+              <span class="task-name">Review design tokens</span>
+              <span class="task-state">OPEN</span>
+            </button>
+            <button type="button" class="task-row" aria-pressed="false" data-task>
+              <span class="task-box" aria-hidden="true"></span>
+              <span class="task-name">Prepare 1:1 notes</span>
+              <span class="task-state">OPEN</span>
+            </button>
+            <button type="button" class="task-row done" aria-pressed="true" data-task>
+              <span class="task-box" aria-hidden="true">✕</span>
+              <span class="task-name">Clear inbox to zero</span>
+              <span class="task-state">DONE</span>
+            </button>
+          </div>
+          <div class="task-foot" id="taskFoot">QUEUE ▮▮▮▯▯ · <span class="amber">03 OPEN</span> — SELECT A ROW TO TOGGLE DONE / OPEN</div>
+        </div>
+
+      </div>
+
+      <div class="panel" style="margin-bottom:14px;">
+        <div class="panel-head">
+          <div class="panel-title"><span class="no">01.3</span>USAGE READOUT</div>
+          <div class="panel-meta">DAY LOG · <span class="amber">TUE 9 DEC</span></div>
+        </div>
+        <div class="usage-row">
+          <div class="usage-name">Review PC<span class="src">THIS DEVICE</span></div>
+          <div class="mono-bar" role="img" aria-label="Review PC usage 1 hour 42 minutes, about 85 percent of scale"><span class="fill">█████████████████</span><span class="empty">░░░</span></div>
+          <div class="usage-time">1h 42m</div>
+          <div class="chip allowed">ACTIVE</div>
+        </div>
+        <div class="usage-row">
+          <div class="usage-name">Code Editor<span class="src">APPLICATION</span></div>
+          <div class="mono-bar" role="img" aria-label="Code Editor usage 58 minutes, allowed"><span class="fill">██████████</span><span class="empty">░░░░░░░░░░</span></div>
+          <div class="usage-time">58m</div>
+          <div class="chip allowed">ALLOWED</div>
+        </div>
+        <div class="usage-row">
+          <div class="usage-name">Spotify<span class="src">APPLICATION</span></div>
+          <div class="mono-bar dim" role="img" aria-label="Spotify usage 12 minutes, blocked"><span class="fill">██</span><span class="empty">░░░░░░░░░░░░░░░░░░</span></div>
+          <div class="usage-time">12m</div>
+          <div class="chip blocked">BLOCKED</div>
+        </div>
+        <div class="usage-row">
+          <div class="usage-name">YouTube<span class="src">APPLICATION</span></div>
+          <div class="mono-bar dim" role="img" aria-label="YouTube usage 0 minutes, blocked"><span class="fill"></span><span class="empty">░░░░░░░░░░░░░░░░░░░░</span></div>
+          <div class="usage-time">0m</div>
+          <div class="chip blocked">BLOCKED</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== PANEL 02 · BOUNDARIES ===== -->
+    <section id="panel-boundaries" role="tabpanel" aria-labelledby="tab-boundaries" hidden>
+      <div class="panel" style="margin-bottom:14px;">
+        <div class="panel-head">
+          <div class="panel-title"><span class="no">02.1</span>BOUNDARIES</div>
+          <div class="panel-meta">ENFORCEMENT · <span class="amber">ACTIVE</span></div>
+        </div>
+
+        <div class="sub-block-title">WEB SITES</div>
+        <div class="readout-row"><span class="rk">HOST</span><span class="rv">youtube.com</span><span class="chip blocked" style="width:92px;">BLOCKED</span></div>
+        <div class="readout-row"><span class="rk">HOST</span><span class="rv">reddit.com</span><span class="chip blocked" style="width:92px;">BLOCKED</span></div>
+        <div class="readout-row"><span class="rk">HOST</span><span class="rv">docs.google.com</span><span class="chip allowed" style="width:92px;">Allowed</span></div>
+
+        <div class="sub-block-title">APPLICATIONS</div>
+        <div class="readout-row"><span class="rk">APP</span><span class="rv">Spotify</span><span class="chip blocked" style="width:92px;">Blocked</span></div>
+        <div class="readout-row"><span class="rk">APP</span><span class="rv">YouTube</span><span class="chip blocked" style="width:92px;">Blocked</span></div>
+        <div class="readout-row"><span class="rk">APP</span><span class="rv">Code Editor</span><span class="chip allowed" style="width:92px;">Allowed</span></div>
+
+        <div class="sub-block-title">GROUP LIMIT</div>
+        <div class="readout-row">
+          <span class="rk">GROUP</span>
+          <span class="rv">Study group <span class="sub">— 60m/day</span></span>
+          <span class="panel-meta">ALLOWLIST</span>
+        </div>
+        <div class="readout-row"><span class="rk">MEMBER</span><span class="rv">Code Editor</span><span class="chip allowed" style="width:92px;">Allowed</span></div>
+        <div class="readout-row"><span class="rk">MEMBER</span><span class="rv">Google Docs</span><span class="chip allowed" style="width:92px;">Allowed</span></div>
+      </div>
+
+      <div class="panel" style="margin-bottom:14px;">
+        <div class="panel-head">
+          <div class="panel-title"><span class="no">02.2</span>BOUNDARY TELEMETRY</div>
+          <div class="panel-meta">LAST CHECK <span class="amber">09:41</span></div>
+        </div>
+        <div class="readout-row"><span class="rk">SITES HELD</span><span class="rv">youtube.com · reddit.com</span><span class="mono-bar dim" aria-hidden="true"><span class="fill">████</span><span class="empty">░░░░░░░░░░░░░░░░</span></span></div>
+        <div class="readout-row"><span class="rk">APPS HELD</span><span class="rv">Spotify · YouTube</span><span class="mono-bar dim" aria-hidden="true"><span class="fill">████</span><span class="empty">░░░░░░░░░░░░░░░░</span></span></div>
+        <div class="readout-row"><span class="rk">ALLOWED</span><span class="rv">docs.google.com · Code Editor</span><span class="mono-bar" aria-hidden="true"><span class="fill">████████</span><span class="empty">░░░░░░░░░░░░</span></span></div>
+      </div>
+    </section>
+
+    <!-- ===== PANEL 03 · PERMALOCK ===== -->
+    <section id="panel-permalock" role="tabpanel" aria-labelledby="tab-permalock" hidden>
+      <div class="perm-banner">
+        <span class="perm-seal">SEALED</span>
+        <span>PERMANENT BLOCKS CANNOT BE REMOVED.</span>
+      </div>
+
+      <div class="panel" style="margin-bottom:14px;">
+        <div class="panel-head">
+          <div class="panel-title"><span class="no">03.1</span>PERMALOCK REGISTRY</div>
+          <div class="panel-meta">ENTRIES · <span class="amber">02 SEALED</span></div>
+        </div>
+        <div class="perm-row">
+          <span class="host">youtube.com<span class="sub">Web site · sealed at setup · no override path</span></span>
+          <span class="perm-tag">PERMANENT</span>
+        </div>
+        <div class="perm-row">
+          <span class="host">reddit.com<span class="sub">Web site · sealed at setup · no override path</span></span>
+          <span class="perm-tag">PERMANENT</span>
+        </div>
+        <p class="perm-note">These two hosts are locked into the permanent layer, separate from the everyday boundary list. The terminal will keep reporting them as <span class="amber">PERMANENT</span> in every readout until the seal itself is changed — which this unit does not allow from the panel.</p>
+      </div>
+
+      <div class="panel" style="margin-bottom:14px;">
+        <div class="panel-head">
+          <div class="panel-title"><span class="no">03.2</span>SEAL INTEGRITY</div>
+          <div class="panel-meta">CHECK <span class="amber">PASS</span></div>
+        </div>
+        <div class="readout-row"><span class="rk">youtube.com</span><span class="rv">Lock verified</span><span class="led on" aria-hidden="true"></span><span class="panel-meta">SEALED</span></div>
+        <div class="readout-row"><span class="rk">reddit.com</span><span class="rv">Lock verified</span><span class="led on" aria-hidden="true"></span><span class="panel-meta">SEALED</span></div>
+        <div class="readout-row"><span class="rk">OVERRIDE</span><span class="rv">None fitted on this unit</span><span class="panel-meta">—</span></div>
+      </div>
+    </section>
+
+    <!-- ===== PANEL 04 · SETTINGS ===== -->
+    <section id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
+      <div class="panel" style="margin-bottom:14px;">
+        <div class="panel-head">
+          <div class="panel-title"><span class="no">04.1</span>UNIT SETTINGS</div>
+          <div class="panel-meta">CONFIG BANK · <span class="amber">CH_CFG</span></div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">Strict mode</div>
+            <div class="setting-desc">No pausing or bypass while a session or FROG block is active.</div>
+          </div>
+          <div class="setting-status on" id="status-strict">ON</div>
+          <button type="button" class="switch" role="switch" aria-checked="true" aria-label="Strict mode" data-setting="strict"><span class="knob"></span><span class="s-led"></span></button>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">TickTick</div>
+            <div class="setting-desc">Task queue link — Ship TickTick Desktop Sync rides on this connection.</div>
+          </div>
+          <div class="setting-status on" id="status-ticktick">CONNECTED</div>
+          <button type="button" class="switch" role="switch" aria-checked="true" aria-label="TickTick connection" data-setting="ticktick"><span class="knob"></span><span class="s-led"></span></button>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">Large text</div>
+            <div class="setting-desc">Raises readout size across the whole terminal face.</div>
+          </div>
+          <div class="setting-status" id="status-largetext">OFF</div>
+          <button type="button" class="switch" role="switch" aria-checked="false" aria-label="Large text" data-setting="largetext"><span class="knob"></span><span class="s-led"></span></button>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-name">Daily priority</div>
+            <div class="setting-desc">FROG readout stays pinned until the priority task is done.</div>
+          </div>
+          <div class="setting-status on" id="status-daily">ON</div>
+          <button type="button" class="switch" role="switch" aria-checked="true" aria-label="Daily priority" data-setting="daily"><span class="knob"></span><span class="s-led"></span></button>
+        </div>
+      </div>
+
+      <div class="panel" style="margin-bottom:14px;">
+        <div class="panel-head">
+          <div class="panel-title"><span class="no">04.2</span>CONFIG READBACK</div>
+          <div class="panel-meta">VERIFY <span class="amber" id="cfgVerify">OK</span></div>
+        </div>
+        <div class="readout-row"><span class="rk">STRICT</span><span class="rv" id="rb-strict">ENGAGED</span><span class="led on" id="led-strict" aria-hidden="true"></span></div>
+        <div class="readout-row"><span class="rk">TICKTICK</span><span class="rv" id="rb-ticktick">CONNECTED</span><span class="led on" id="led-ticktick" aria-hidden="true"></span></div>
+        <div class="readout-row"><span class="rk">LARGE TEXT</span><span class="rv" id="rb-largetext">OFF</span><span class="led" id="led-largetext" aria-hidden="true"></span></div>
+        <div class="readout-row"><span class="rk">DAILY PRIORITY</span><span class="rv" id="rb-daily">ON</span><span class="led on" id="led-daily" aria-hidden="true"></span></div>
+      </div>
+    </section>
+
+    <!-- ===== PANEL 05 · ACCOUNT ===== -->
+    <section id="panel-account" role="tabpanel" aria-labelledby="tab-account" hidden>
+      <div class="acct-grid">
+        <div class="panel">
+          <div class="panel-head">
+            <div class="panel-title"><span class="no">05.1</span>OPERATOR</div>
+            <div class="panel-meta">USER FILE · <span class="amber">A.R.</span></div>
+          </div>
+          <div class="acct-big">Alex R.</div>
+          <div style="color:#9A9184;font-size:12px;margin-top:3px;">Tue 9 Dec</div>
+          <div class="readout-row" style="margin-top:8px;"><span class="rk">CREDIT</span><span class="rv">2:03 remaining <span class="sub">(7380s)</span></span></div>
+          <div class="readout-row"><span class="rk">READOUT</span><span class="rv">02:03:00</span><span class="led on" aria-hidden="true"></span></div>
+          <button type="button" class="signout-btn" id="btnSignOut" aria-pressed="false">SIGN OUT</button>
+          <div class="task-foot" id="signOutNote" style="margin-top:8px;">SIGN-OUT HOLDS CURRENT SESSION STATE UNTIL CONFIRMED.</div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <div class="panel-title"><span class="no">05.2</span>DEVICE LINK</div>
+            <div class="panel-meta">UNIT · <span class="amber">REVIEW PC</span></div>
+          </div>
+          <div class="readout-row"><span class="rk">DEVICE</span><span class="rv">Review PC</span></div>
+          <div class="readout-row"><span class="rk">SYNC</span><span class="rv"><span class="led on" aria-hidden="true"></span>SYNCED</span><span class="panel-meta">LAST 09:41</span></div>
+          <div class="readout-row"><span class="rk">FROG</span><span class="rv">Finish TickTick sync review</span><span class="chip blocked" style="width:104px;">BLOCK ACTIVE</span></div>
+          <div class="readout-row"><span class="rk">SIGNAL</span><span class="rv" aria-hidden="true" style="color:#F0A500;letter-spacing:2px;">▮▮▮▮▯</span><span class="panel-meta">LINK 4/5</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Console footer -->
+    <footer class="console-footer">
+      <span>LAST SYNC <span class="amber">09:41</span></span><span class="sep">·</span>
+      <span id="footStrict">STRICT MODE ENGAGED</span><span class="sep">·</span>
+      <span>FROG BLOCK ACTIVE</span><span class="sep">·</span>
+      <span>CREDIT <span class="amber">02:03:00</span></span><span class="sep">·</span>
+      <span>DEVICE REVIEW PC</span><span class="sep">·</span>
+      <span>SYNCED ▮▮▮▮▯</span>
+    </footer>
+  </main>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  /* ---------- Tabs ---------- */
+  var tabBtns = document.querySelectorAll(".tab-btn");
+  tabBtns.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var id = btn.getAttribute("data-tab");
+      tabBtns.forEach(function (b) {
+        var on = b === btn;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-selected", on ? "true" : "false");
+      });
+      ["overview", "boundaries", "permalock", "settings", "account"].forEach(function (name) {
+        document.getElementById("panel-" + name).hidden = (name !== id);
+      });
+    });
+  });
+
+  /* ---------- Timer : real-second countdown from 25:00 ---------- */
+  var TOTAL = 25 * 60;
+  var remaining = TOTAL;
+  var timerId = null;
+
+  var display = document.getElementById("timerDisplay");
+  var statRemaining = document.getElementById("statRemaining");
+  var statElapsed = document.getElementById("statElapsed");
+  var timerState = document.getElementById("timerState");
+  var timerState2 = document.getElementById("timerState2");
+  var btnStart = document.getElementById("btnStart");
+  var btnPause = document.getElementById("btnPause");
+  var btnReset = document.getElementById("btnReset");
+  var segBar = document.getElementById("segBar");
+
+  var SEGS = 20;
+  var segEls = [];
+  for (var i = 0; i < SEGS; i++) {
+    var s = document.createElement("i");
+    segBar.appendChild(s);
+    segEls.push(s);
+  }
+
+  function fmt(sec) {
+    var m = Math.floor(sec / 60), s = sec % 60;
+    return (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s;
+  }
+
+  function renderTimer() {
+    var t = fmt(remaining);
+    display.textContent = t;
+    statRemaining.textContent = t;
+    statElapsed.textContent = fmt(TOTAL - remaining);
+    var filled = Math.round(((TOTAL - remaining) / TOTAL) * SEGS);
+    segEls.forEach(function (el, idx) { el.classList.toggle("on", idx < filled); });
+  }
+
+  function setState(label) {
+    timerState.textContent = label;
+    timerState2.textContent = label === "RUNNING" ? "RUNNING — COUNTING DOWN"
+      : label === "PAUSED" ? "PAUSED — HOLDING AT " + fmt(remaining)
+      : label === "COMPLETE" ? "SESSION COMPLETE — 25:00 ELAPSED"
+      : "STANDBY — PRESS START";
+  }
+
+  function stopTimer() {
+    if (timerId) { clearInterval(timerId); timerId = null; }
+  }
+
+  function startTimer() {
+    if (remaining <= 0) remaining = TOTAL;
+    stopTimer();
+    btnStart.classList.add("active");
+    btnStart.setAttribute("aria-pressed", "true");
+    btnPause.classList.remove("active");
+    btnPause.setAttribute("aria-pressed", "false");
+    btnPause.disabled = false;
+    setState("RUNNING");
+    timerId = setInterval(function () {
+      remaining--;
+      if (remaining <= 0) {
+        remaining = 0;
+        stopTimer();
+        btnStart.classList.remove("active");
+        btnStart.setAttribute("aria-pressed", "false");
+        btnPause.classList.remove("active");
+        btnPause.setAttribute("aria-pressed", "false");
+        btnPause.disabled = true;
+        setState("COMPLETE");
+      }
+      renderTimer();
+    }, 1000);
+    renderTimer();
+  }
+
+  function pauseTimer() {
+    stopTimer();
+    btnStart.classList.remove("active");
+    btnStart.setAttribute("aria-pressed", "false");
+    btnPause.classList.add("active");
+    btnPause.setAttribute("aria-pressed", "true");
+    setState("PAUSED");
+  }
+
+  btnStart.addEventListener("click", startTimer);
+  btnPause.addEventListener("click", pauseTimer);
+  btnReset.addEventListener("click", function () {
+    stopTimer();
+    remaining = TOTAL;
+    btnStart.classList.remove("active");
+    btnStart.setAttribute("aria-pressed", "false");
+    btnPause.classList.remove("active");
+    btnPause.setAttribute("aria-pressed", "false");
+    btnPause.disabled = true;
+    setState("STANDBY");
+    renderTimer();
+  });
+  renderTimer();
+
+  /* ---------- Tasks : toggle done ---------- */
+  var taskMeta = document.getElementById("taskMeta");
+  var taskFoot = document.getElementById("taskFoot");
+  function refreshTaskCounts() {
+    var rows = document.querySelectorAll("[data-task]");
+    var open = 0, done = 0;
+    rows.forEach(function (r) { if (r.classList.contains("done")) done++; else open++; });
+    taskMeta.textContent =
+      (open < 10 ? "0" : "") + open + " OPEN · " + (done < 10 ? "0" : "") + done + " DONE";
+    taskFoot.innerHTML =
+      "QUEUE ▮".repeat(Math.max(open, 1)) + "▯".repeat(done) +
+      " · <span class=\"amber\">" + (open < 10 ? "0" : "") + open + " OPEN</span> — SELECT A ROW TO TOGGLE DONE / OPEN";
+  }
+  document.querySelectorAll("[data-task]").forEach(function (row) {
+    row.addEventListener("click", function () {
+      var done = row.classList.toggle("done");
+      row.setAttribute("aria-pressed", done ? "true" : "false");
+      row.querySelector(".task-box").textContent = done ? "✕" : "";
+      row.querySelector(".task-state").textContent = done ? "DONE" : "OPEN";
+      refreshTaskCounts();
+    });
+  });
+  refreshTaskCounts();
+
+  /* ---------- Settings : chunky LED switches ---------- */
+  var footStrict = document.getElementById("footStrict");
+  document.querySelectorAll("[data-setting]").forEach(function (sw) {
+    sw.addEventListener("click", function () {
+      var on = sw.getAttribute("aria-checked") !== "true";
+      sw.setAttribute("aria-checked", on ? "true" : "false");
+      var key = sw.getAttribute("data-setting");
+      var statusEl = document.getElementById("status-" + key);
+      var rbEl = document.getElementById("rb-" + key);
+      var ledEl = document.getElementById("led-" + key);
+      if (!statusEl) return;
+
+      var onText, offText, rbOn, rbOff;
+      if (key === "ticktick") { onText = "CONNECTED"; offText = "OFFLINE"; rbOn = "CONNECTED"; rbOff = "OFFLINE"; }
+      else if (key === "strict") { onText = "ON"; offText = "OFF"; rbOn = "ENGAGED"; rbOff = "STANDBY"; }
+      else { onText = "ON"; offText = "OFF"; rbOn = "ON"; rbOff = "OFF"; }
+
+      statusEl.textContent = on ? onText : offText;
+      statusEl.classList.toggle("on", on);
+      if (rbEl) rbEl.textContent = on ? rbOn : rbOff;
+      if (ledEl) ledEl.classList.toggle("on", on);
+
+      if (key === "largetext") document.body.classList.toggle("large-text", on);
+      if (key === "strict") footStrict.textContent = on ? "STRICT MODE ENGAGED" : "STRICT MODE STANDBY";
+    });
+  });
+
+  /* ---------- Sign out ---------- */
+  var btnSignOut = document.getElementById("btnSignOut");
+  var signOutNote = document.getElementById("signOutNote");
+  btnSignOut.addEventListener("click", function () {
+    var queued = btnSignOut.classList.toggle("queued");
+    btnSignOut.setAttribute("aria-pressed", queued ? "true" : "false");
+    btnSignOut.textContent = queued ? "SIGN OUT QUEUED" : "SIGN OUT";
+    signOutNote.textContent = queued
+      ? "SIGN-OUT QUEUED — SESSION STATE HELD ON REVIEW PC."
+      : "SIGN-OUT HOLDS CURRENT SESSION STATE UNTIL CONFIRMED.";
+  });
+})();
+</script>
+</body>
+</html>
