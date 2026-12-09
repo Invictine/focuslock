@@ -2327,15 +2327,15 @@ function DesktopApp() {
       if (browserPolicyJsonRef.current === json) browserPolicyJsonRef.current = "";
     });
   }, [auth.user, dashboard, groups, frogLock]);
-  // Main-window navigation from Rust: `focuslock://navigate` { view: "home" }
-  // switches back to the Focus (Home) tab — used by the blocker's "Eat the frog
-  // now" action.
+  // Return to Focus from either the blocker or the native Frog launcher.
   useEffect(() => {
     if (!tauriAvailable()) return;
     let cancelled = false;
     let unlisten: (() => void) | undefined;
+    const openFocus = () => setTab("focus");
+    window.addEventListener("focuslock:open-main", openFocus);
     listen<{ view?: string }>("focuslock://navigate", (event) => {
-      if (event.payload?.view === "home") setTab("focus");
+      if (event.payload?.view === "home") openFocus();
     })
       .then((stop) => {
         if (cancelled) stop();
@@ -2344,6 +2344,7 @@ function DesktopApp() {
       .catch(() => undefined);
     return () => {
       cancelled = true;
+      window.removeEventListener("focuslock:open-main", openFocus);
       unlisten?.();
     };
   }, []);

@@ -67,8 +67,24 @@ const durableStub = `export const accountClient=()=>({mutation:async()=>({}),que
 const clerkStub = `import React from 'react';export function SignIn(){return React.createElement('div',{className:'fixture-sign-in'},'Clerk sign-in fixture')};export function ClerkProvider({children}){return children};export function useAuth(){return {isSignedIn:true}}`;
 const convexStub = `import React,{useSyncExternalStore} from 'react';const subscribe=f=>{window.addEventListener('fixture-change',f);return()=>window.removeEventListener('fixture-change',f)};const version=()=>window.__fixtureVersion;export const Authenticated=({children})=>children;export const Unauthenticated=()=>null;export const AuthLoading=()=>null;export function ConvexProvider({children}){return children};export function ConvexProviderWithClerk({children}){return children};export function ConvexReactClient(){return {}};export function useQuery(ref,args){useSyncExternalStore(subscribe,version,version);if(args==='skip')return undefined;const k=String(ref),f=window.__fixture;if(f.crash)throw new Error('Fixture render failure');if(k.includes('getDashboard')||k.includes('getConfiguration'))return {...f.dashboard,groups:f.groups};if(k.includes('getState'))return {state:f.dashboard.state};if(k.includes('getHistory'))return {records:f.dashboard.records,sessions:[]};if(k.includes('getUsageSummary'))return f.usage;if(k.includes('listDevices'))return f.devices;if(k.includes('listGroups'))return f.groups;if(k.includes('getNuke'))return f.nuke;if(k.includes('getConnection'))return f.ticktick||{revision:1,connection:null};if(k.includes('getGuardian'))return null;if(k.includes('getApprovalState'))return null;return undefined};export function useMutation(ref){return async args=>{window.__calls.push({kind:'mutation',ref:String(ref),args});if(String(ref).includes('completeMeditation')){window.__fixture.nuke={...window.__fixture.nuke,meditationCompletedAt:Date.now()};window.__fixtureVersion++;window.dispatchEvent(new Event('fixture-change'))}if(String(ref).includes('saveConnection')){const nextRev=((window.__fixture.ticktick?.revision)||1)+1;window.__fixture.ticktick={revision:nextRev,connection:args?.connection||null};window.__fixtureVersion++;window.dispatchEvent(new Event('fixture-change'));return {applied:true,revision:nextRev}}return {applied:true}}};export function useAction(ref){return async args=>{window.__calls.push({kind:'action',ref:String(ref),args});return {reply:'Fixture check-in response'}}}`;
 const apiStub = `export const api={focus:{getDashboard:'focus.getDashboard',getConfiguration:'focus.getConfiguration',getState:'focus.getState',getHistory:'focus.getHistory',getAccount:'focus.getAccount',savePrefs:'focus.savePrefs',recordWork:'focus.recordWork',saveBlockedApps:'focus.saveBlockedApps',saveBlockedWebsites:'focus.saveBlockedWebsites',setBlockedWebsite:'focus.setBlockedWebsite'},devices:{heartbeat:'devices.heartbeat',listDevices:'devices.listDevices'},usage:{recordUsageBatch:'usage.recordUsageBatch',getUsageSummary:'usage.getUsageSummary',listKnownTargets:'usage.listKnownTargets'},ticktick:{getConnection:'ticktick.getConnection',saveConnection:'ticktick.saveConnection'},groups:{listGroups:'groups.listGroups',saveGroups:'groups.saveGroups'},strictApproval:{getGuardian:'strictApproval.getGuardian',getApprovalState:'strictApproval.getApprovalState',configureGuardian:'strictApproval.configureGuardian',requestApprovalEmail:'strictApproval.requestApprovalEmail'},nuke:{getNuke:'nuke.getNuke',activate:'nuke.activate',completeMeditation:'nuke.completeMeditation',checkin:'nuke.checkin'}};`;
-const tauriStub = `export async function invoke(command,args){window.__calls.push({kind:'invoke',command,args});const f=window.__fixture;if(command==='get_tracking_snapshot')return {device:{id:'windows-ui',name:'Review PC',platform:'windows',createdAtMs:Date.now()},current:{capturedAtMs:Date.now(),appId:'com.code.editor',appName:'Code Editor',windowTitle:'UI fixture',deviceId:'windows-ui',deviceName:'Review PC',idle:false,blocked:false},usage:[],running:true,blockedTargets:{appIds:[],domains:[]},config:{sampleIntervalMs:5000,idleThresholdSeconds:120,captureBrowserDomains:true}};if(command==='get_tracker_status')return {running:true,enforcementActive:true};if(command==='get_device_identity')return {id:'windows-ui',name:'Review PC',platform:'windows',createdAtMs:Date.now()};if(command==='get_permanent_targets')return f.permanentTargets||[];if(command==='get_blocker_state')return f.blocker;if(command==='get_browser_repair_state')return f.repair;if(command==='add_permanent_targets')return {added:args?.appIds||[],rejected:[]};if(command==='get_app_icon')return null;if(command==='get_void_launcher_status')return {running:false};if(command==='get_restricted_browsing')return f.restrictedBrowsing||{sites:[],topics:[],model:null};if(command==='set_restricted_browsing'){f.restrictedBrowsing=args?.settings||{sites:[],topics:[],model:null};return f.restrictedBrowsing;}if(command==='check_restricted_browsing')return {ok:true};if(command==='ticktick_verify_token')return {valid:true,userName:'Review User (2 projects)',projectsCount:2};if(command==='ticktick_fetch_sync_data')return {expiredOrUnauthorized:false,error:null,focusAvailable:true,projectsCount:2,completedTodayCount:1,completedToday:[{id:'done-1',title:'Review design tokens',projectId:'p1',projectName:'FocusLock',status:2,priority:3,completedMillis:Date.now()-60000}],openTasks:[{id:'open-1',title:'Ship TickTick Desktop Sync',projectId:'p1',projectName:'FocusLock',status:0,priority:5}],focusSessions:[{recordId:'ticktick_focus_0_fx1',focusType:0,title:'Morning Deep Work',durationMinutes:25,timestamp:Date.now()-120000,projectName:'FocusLock'}],fetchedAtMs:Date.now()};if(command==='ticktick_cancel_oauth')return undefined;return undefined};`;
 const windowStub = `export function getCurrentWindow(){return {startDragging:async()=>{window.__calls.push({kind:'window',action:'startDragging'})}}}`;
+const frogTauriStub = `
+  if (command === "get_frog_policy") {
+    return f.frogPolicy || { setupComplete: false, enabled: false, appIds: [], domains: [] };
+  }
+  if (command === "configure_frog_policy") {
+    f.frogPolicy = { setupComplete: true, ...args.config };
+    return f.frogPolicy;
+  }
+  if (command === "sync_frog_lock") {
+    f.frogLock = args.locked;
+    if (f.frogPolicy) f.frogPolicy.locked = args.locked;
+  }
+  if (command === "start_void_launcher") f.frogLauncherRunning = true;
+  if (command === "stop_void_launcher") f.frogLauncherRunning = false;
+  if (command === "get_void_launcher_status") return { running: Boolean(f.frogLauncherRunning) };
+`;
+const tauriStub = `export async function invoke(command,args){window.__calls.push({kind:'invoke',command,args});const f=window.__fixture;${frogTauriStub}if(command==='get_tracking_snapshot')return {device:{id:'windows-ui',name:'Review PC',platform:'windows',createdAtMs:Date.now()},current:{capturedAtMs:Date.now(),appId:'com.code.editor',appName:'Code Editor',windowTitle:'UI fixture',deviceId:'windows-ui',deviceName:'Review PC',idle:false,idleMillis:0,blocked:false},usage:[],running:true,blockedTargets:{appIds:[],domains:[]},config:{sampleIntervalMs:5000,idleThresholdSeconds:120,captureBrowserDomains:true}};if(command==='get_tracker_status')return {running:true,enforcementActive:true};if(command==='get_device_identity')return {id:'windows-ui',name:'Review PC',platform:'windows',createdAtMs:Date.now()};if(command==='get_permanent_targets')return f.permanentTargets||[];if(command==='get_blocker_state')return f.blocker;if(command==='get_browser_repair_state')return f.repair;if(command==='add_permanent_targets')return {added:args?.appIds||[],rejected:[]};if(command==='get_app_icon')return null;if(command==='get_restricted_browsing')return f.restrictedBrowsing||{sites:[],topics:[],model:null};if(command==='set_restricted_browsing'){f.restrictedBrowsing=args?.settings||{sites:[],topics:[],model:null};return f.restrictedBrowsing;}if(command==='check_restricted_browsing')return {ok:true};if(command==='ticktick_verify_token')return {valid:true,userName:'Review User (2 projects)',projectsCount:2};if(command==='ticktick_fetch_sync_data')return {expiredOrUnauthorized:false,error:null,focusAvailable:true,projectsCount:2,completedTodayCount:1,completedToday:[{id:'done-1',title:'Review design tokens',projectId:'p1',projectName:'FocusLock',status:2,priority:3,completedMillis:Date.now()-60000}],openTasks:[{id:'open-1',title:'Ship TickTick Desktop Sync',projectId:'p1',projectName:'FocusLock',status:0,priority:5}],focusSessions:[{recordId:'ticktick_focus_0_fx1',focusType:0,title:'Morning Deep Work',durationMinutes:25,timestamp:Date.now()-120000,projectName:'FocusLock'}],fetchedAtMs:Date.now()};if(command==='ticktick_cancel_oauth')return undefined;return undefined};`;
 
 const entry = path.join(out, "desktop-ui-entry.tsx");
 await writeFile(entry, `import ${JSON.stringify(path.join(root, "desktop/src/main.tsx"))};`);
@@ -112,22 +128,35 @@ async function openPage(state = {}, hash = "") {
     window.__FIXTURE_ENV__ = data.state.environment || { VITE_CONVEX_URL: "https://ui-review.convex.cloud", VITE_CLERK_PUBLISHABLE_KEY: "pk_test_fixture" };
     window.__fixtureVersion = 0;
     window.__calls = [];
+    if (data.state.frogWalkthrough) Object.defineProperty(navigator, "platform", { value: "Win32" });
+    const nativeListeners = new Map();
+    let nextNativeListenerId = 0;
+    let nextCallbackId = 0;
+    window.__emitNative = (event, payload) => {
+      for (const [id, listener] of nativeListeners) {
+        if (listener.event === event) window.__tauriCallbacks?.[listener.handler]?.({ event, id, payload });
+      }
+    };
     window.__TAURI_INTERNALS__ = {
       transformCallback(callback, once = false) {
         const callbacks = window.__tauriCallbacks ||= {};
-        const id = String(Object.keys(callbacks).length + 1);
+        const id = ++nextCallbackId;
         callbacks[id] = callback;
         if (once) callbacks[id].once = true;
         return id;
       },
       unregisterCallback(id) { delete window.__tauriCallbacks?.[id]; },
       invoke(command, args) {
-        if (command === "plugin:event|listen") return Promise.resolve(1);
+        if (command === "plugin:event|listen") {
+          const id = ++nextNativeListenerId;
+          nativeListeners.set(id, args);
+          return Promise.resolve(id);
+        }
         if (command === "plugin:event|unlisten") return Promise.resolve();
         return Promise.resolve(undefined);
       },
     };
-    window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+    window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener(_event, id) { nativeListeners.delete(id); } };
   }, { fixture, state });
   // Serve the real bundled pack icons so Boundaries screenshots show the
   // actual SVG/PNG artwork (fulfilling them with HTML made every pack <img>
@@ -150,6 +179,7 @@ async function openPage(state = {}, hash = "") {
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
   page.on("pageerror", e => { if (!state.crash) errors.push(`${hash || "app"}: ${e.message}`); });
+  if (state.frogWalkthrough) await page.clock.install({ time: new Date(2026, 11, 9, 8) });
   await page.goto(`http://focuslock.test/${hash}`);
   return { context, page };
 }
@@ -163,7 +193,51 @@ async function assertInsideViewport(page, locator, label) {
     `${label} fits the ${viewport.width}x${viewport.height} viewport after scrolling (${JSON.stringify(box)})`);
 }
 
-try {
+async function verifyFrog() {
+  const { context, page } = await openPage({ frogWalkthrough: true });
+  try {
+    await page.getByRole("button", { name: "Set up Eat the Frog" }).click();
+    const setup = page.getByRole("dialog", { name: "Set up Eat the Frog" });
+    await setup.getByRole("textbox", { name: "Website domain" }).fill("example.org");
+    await setup.getByRole("button", { name: "Add website" }).click();
+    await setup.getByRole("button", { name: "Enable Eat the Frog" }).click();
+    await setup.waitFor({ state: "hidden" });
+
+    const card = page.getByRole("region", { name: /^Eat the Frog$/i });
+    await card.getByText(/Grace/).waitFor();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("button", { name: /Daily priority routine/ }).click();
+    await page.getByRole("slider", { name: "Frog focus minutes required" }).press("Home");
+    await page.getByRole("button", { name: "Focus", exact: true }).click();
+    await page.clock.fastForward(5 * 60 * 1000);
+    await page.waitForFunction(() => window.__fixture.frogLock === true);
+    await card.getByRole("button", { name: "Pick task" }).click();
+    const picker = page.getByRole("dialog", { name: "Pick one task" });
+    await picker.getByRole("textbox", { name: "Today's priority" }).fill("Finish chemistry notes");
+    await picker.getByRole("button", { name: "Use this task" }).click();
+    await card.getByText("Finish chemistry notes").waitFor();
+
+    await card.getByRole("button", { name: "Open Frog launcher" }).click();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.evaluate(() => window.__emitNative("focuslock-void-action", { action: "open_focuslock" }));
+    await card.getByText("Finish chemistry notes").waitFor();
+    await page.setViewportSize({ width: 390, height: 720 });
+    await assertInsideViewport(page, card.getByRole("button", { name: "Open Frog launcher" }), "Frog launcher action");
+    await assertInsideViewport(page, card.getByRole("button", { name: "Mark task done" }), "Frog completion action");
+
+    await page.getByRole("button", { name: "Start focus" }).click();
+    await page.clock.runFor(5 * 60 * 1000 + 1000);
+    await card.getByText(/5m tracked/).waitFor();
+    assert.equal(await page.evaluate(() => window.__fixture.frogLock), true, "Meeting the focus target keeps Frog locked until check-off");
+    await card.getByRole("button", { name: "Mark task done" }).click();
+    await card.getByText("Complete for today").waitFor();
+    await page.waitForFunction(() => window.__fixture.frogLock === false && !window.__fixture.frogLauncherRunning);
+  } finally {
+    await context.close();
+  }
+}
+
+async function verifyDesktopUi() {
   // Signed-in main app: all five tabs and basic Focus interactions.
   const { context, page } = await openPage();
   await page.locator(".app-frame").waitFor();
@@ -665,11 +739,18 @@ try {
   const report = {
     fixtureData: true,
     routes: ["five main tabs", "auth loading/signed-out", "configuration error", "ErrorBoundary", "Nuke confirm/active/check-in", "blocker boundary/limit/permanent/Frog", "browser repair supported/unsupported"],
-    interactions: ["timer start/pause", "manual work log", "app/site switch", "add website", "create/edit group", "merged-group row/detail Block/Limit switches and member delegation", "Boundaries wide columns and narrow segmented tabs", "Permalock confirmation cancel", "Settings category navigation", "Account back to Settings", "Boundaries Lock control", "Strict until-time form", "Nuke confirmation cancel", "check-in send", "browser repair extension action"],
+    interactions: ["Frog setup, task selection, launcher return, and focus completion", "timer start/pause", "manual work log", "app/site switch", "add website", "create/edit group", "merged-group row/detail Block/Limit switches and member delegation", "Boundaries wide columns and narrow segmented tabs", "Permalock confirmation cancel", "Settings category navigation", "Account back to Settings", "Boundaries Lock control", "Strict until-time form", "Nuke confirmation cancel", "check-in send", "browser repair extension action"],
     widths, overflowChecks, shortDialogHeights: [720, 480], screenshots: true, runtimeErrors: errors,
   };
   await writeFile(path.join(out, "desktop-ui-results.json"), JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report, null, 2));
+}
+
+try {
+  await verifyFrog();
+  assert.deepEqual(errors, [], "No browser runtime errors in the Frog walkthrough");
+  console.log("Desktop Frog setup, task selection, launcher return, focus, and completion passed.");
+  if (!process.argv.includes("--frog")) await verifyDesktopUi();
 } finally {
   await browser.close();
 }

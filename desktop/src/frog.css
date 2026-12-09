@@ -47,7 +47,9 @@
 }
 
 .frog-actions {
-  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .frog-open-button {

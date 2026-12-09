@@ -8,6 +8,8 @@ Setup records the apps and website domains required for the user's work. The nat
 
 The selected daily task may use only the saved essential app and domain set. Changing the task cannot expand that set. Task completion requires explicit completion plus the configured tracked focus time; timer expiry alone never completes the task.
 
+On the **Focus** page, use **Pick task** in the Eat the Frog card and **Start focus** in the timer. Once the task is finished, use **Mark task done** in the card. **Open Frog launcher** shows the approved tools. **Open FocusLock** in the launcher returns to the Focus page.
+
 ## Emergency disable
 
 The native desktop emergency shortcut is `Ctrl+Shift+Alt+F12`. It immediately disables and disarms the desktop Frog routine, stops its launcher session, and persists an emergency-disabled marker. The marker survives restart and daily rollover. It remains disabled until the user manually re-enables Frog from desktop Settings after setup. Emergency disable does not delete the selected task, erase tracked focus, remove boundaries or permanent blocks, or mark the task complete.
@@ -18,7 +20,7 @@ The shortcut is implemented by the FocusLock desktop host because it must contro
 
 Strict Mode may prevent weakening an active Frog commitment, such as turning an enabled routine off through ordinary Settings or lowering its required focus. It does not create the initial opt-in, change the emergency shortcut, or decide which apps and websites are boundaries. Emergency recovery is a native escape from the Frog routine and leaves the stronger boundary and permanent-block policies intact.
 
-Void provides the focused task launcher, progress display, approved-tool opening, and disconnect/recovery surface. FocusLock owns the Frog state, timing, access verdicts, boundary precedence, credits, and completion.
+The FocusLock Frog launcher in `windows/frog/` provides approved-tool opening and a return to the Focus page. The FocusLock host owns the Frog state, timer, access verdicts, boundary precedence, credits, and task completion. These host controls have no standalone Void equivalent.
 
 ## Windows acceptance checklist
 

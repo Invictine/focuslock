@@ -55,6 +55,8 @@ export default function FrogCard({
   const frog = state.frog;
   const trackedMinutes = Math.floor(state.trackedSeconds / 60);
   const wake = wakeLabel(state.wakeHour);
+  const canPickTask = !frog || state.phase === "not_armed" || !desktopLauncherAvailable;
+  const canOpenLauncher = desktopLauncherAvailable && state.phase !== "not_armed";
 
   const subtitle =
     state.phase === "not_armed"
@@ -79,24 +81,31 @@ export default function FrogCard({
         {frog && <p className="frog-task">{frog.title}{frog.projectName ? ` · ${frog.projectName}` : ""}</p>}
         {state.phase === "working" && (
           <p className="frog-task-meta">
-            {trackedMinutes}m tracked{state.tickedOff ? " · ticked off" : ""}
+            {trackedMinutes}m tracked · {state.requiredMinutes}m goal{state.tickedOff ? " · ticked off" : ""}
           </p>
         )}
         {state.phase !== "complete" && <div className="frog-actions">
-          <button
-            type="button"
-            className="frog-open-button"
-            disabled={state.phase !== "not_armed" && desktopLauncherAvailable && (!voidUi.ready || voidUi.busy)}
-            onClick={() => {
-              if (desktopLauncherAvailable && state.phase !== "not_armed") window.dispatchEvent(new Event("focuslock:void-open"));
-              else setPickerOpen(true);
-            }}
-            title={desktopLauncherAvailable && !voidUi.ready ? "Connecting to the Frog launcher…" : undefined}
-          >
-            {state.phase === "not_armed" ? "Prepare task" : desktopLauncherAvailable
-              ? voidUi.busy ? "Opening Frog…" : state.phase === "pick_frog" ? "Pick task" : "Open Frog"
-              : state.phase === "pick_frog" || !frog ? "Pick task" : "Open Frog"}
-          </button>
+          {canPickTask && (
+            <button type="button" className="frog-open-button" onClick={() => setPickerOpen(true)}>
+              {frog ? "Change task" : state.phase === "not_armed" ? "Prepare task" : "Pick task"}
+            </button>
+          )}
+          {state.phase === "working" && !state.tickedOff && (
+            <button type="button" className="frog-open-button" onClick={() => actions.tickOffFrog()}>
+              Mark task done
+            </button>
+          )}
+          {canOpenLauncher && (
+            <button
+              type="button"
+              className="frog-open-button"
+              disabled={!voidUi.ready || voidUi.busy}
+              onClick={() => window.dispatchEvent(new Event("focuslock:void-open"))}
+              title={!voidUi.ready ? "Connecting to the Frog launcher…" : undefined}
+            >
+              {voidUi.busy ? "Opening Frog…" : "Open Frog launcher"}
+            </button>
+          )}
         </div>}
         {desktopLauncherAvailable && voidUi.error && (
           <p className="frog-launcher-error" role="alert">{voidUi.error}</p>
