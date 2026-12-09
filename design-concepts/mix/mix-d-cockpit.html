@@ -1,0 +1,804 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FocusLock — Mix D Cockpit</title>
+<style>
+  *{box-sizing:border-box;border-radius:0}
+  html,body{margin:0;padding:0;background:#151312}
+  body{
+    font-family:Consolas,"Cascadia Mono",ui-monospace,"Courier New",monospace;
+    font-size:12px;line-height:1.45;color:#EDE6D6;background:#151312;padding:8px;
+  }
+  :focus-visible{outline:2px solid #F0A500;outline-offset:1px}
+  button{font:inherit;color:inherit;background:#1C1A17;border:1px solid #38332C;border-radius:1px;cursor:pointer;padding:3px 8px}
+  button:hover{border-color:#97907F;color:#EDE6D6;background:#23201C}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  kbd{font-family:inherit;font-size:11px;border:1px solid #97907F;border-bottom-width:2px;padding:0 4px;line-height:15px;display:inline-block;background:#151312;color:#97907F}
+  .window{
+    width:min(1280px,100%);margin:0 auto;height:calc(100vh - 16px);min-height:540px;
+    background:#151312;border:1px solid #38332C;border-radius:1px;display:flex;flex-direction:column;overflow:hidden;
+  }
+  /* ---------- Title bar (V5 skeleton, cockpit skin) ---------- */
+  .titlebar{
+    height:26px;flex:0 0 26px;background:#1C1A17;border-bottom:1px solid #38332C;
+    display:flex;align-items:center;gap:8px;padding:0 0 0 8px;
+  }
+  .app-icon{width:16px;height:16px;background:#F0A500;color:#151312;font-size:9px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:0 0 16px}
+  .titlebar .title{font-weight:700;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:.04em}
+  .titlebar .title span{color:#97907F;font-weight:400}
+  .titlebar .mix{color:#F0A500;font-weight:700}
+  .win-controls{margin-left:auto;display:flex;height:100%}
+  .win-controls button{width:40px;height:100%;border:0;border-left:1px solid #38332C;border-radius:0;background:transparent;font-size:12px;line-height:1;padding:0;color:#97907F}
+  .win-controls button:hover{background:#23201C;color:#EDE6D6}
+  .win-controls button.close:hover{background:#F0A500;color:#151312}
+  .win-controls .glyph-min::before{content:"";display:block;width:10px;height:1px;background:currentColor;margin:0 auto}
+  .win-controls .glyph-max::before{content:"";display:block;width:9px;height:9px;border:1px solid currentColor;margin:0 auto}
+  /* ---------- Toolbar ---------- */
+  .toolbar{
+    flex:0 0 auto;background:#1C1A17;border-bottom:1px solid #38332C;
+    display:flex;align-items:center;gap:4px;padding:4px 8px;flex-wrap:nowrap;overflow:hidden;
+  }
+  .menu-labels{display:flex;gap:2px;margin-right:4px;flex:0 0 auto}
+  .menu-labels button{border:0;background:transparent;padding:2px 6px;font-size:12px;border-radius:0;color:#97907F}
+  .menu-labels button:hover{background:#23201C;color:#EDE6D6}
+  .vsep{width:1px;height:18px;background:#38332C;margin:0 4px;flex:0 0 1px}
+  .tool-btn{padding:3px 8px;font-size:12px;display:inline-flex;align-items:center;gap:6px;background:#151312;white-space:nowrap;flex:0 0 auto}
+  .tool-btn.primary{background:#F0A500;border-color:#F0A500;color:#151312;font-weight:700}
+  .tool-btn.primary:hover{background:#FFB000;border-color:#FFB000;color:#151312}
+  .tool-btn.primary kbd{border-color:#151312;color:#151312;background:transparent}
+  .kb{color:#F0A500;font-weight:700}
+  .tool-btn.primary .kb{color:#151312}
+  .toolbar .right{margin-left:auto;color:#97907F;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .toolbar .right strong{color:#F0A500;font-variant-numeric:tabular-nums}
+  .toolbar .right .dotsep{margin:0 5px;color:#38332C}
+  /* ---------- Body ---------- */
+  .body{flex:1;display:flex;min-height:0;min-width:0}
+  /* Sidebar */
+  .sidebar{
+    width:232px;flex:0 0 232px;background:#1C1A17;border-right:1px solid #38332C;
+    display:flex;flex-direction:column;min-height:0;overflow-y:auto;overflow-x:hidden;
+  }
+  .user-block{display:flex;gap:8px;align-items:center;padding:6px 8px;border-bottom:1px solid #38332C;background:#151312}
+  .avatar{width:26px;height:26px;flex:0 0 26px;background:#F0A500;color:#151312;font-weight:700;font-size:11px;display:flex;align-items:center;justify-content:center}
+  .user-block .name{font-weight:700;font-size:12px;line-height:1.3}
+  .user-block .sub{color:#97907F;font-size:11px}
+  .user-block .sub b{color:#F0A500;font-weight:700}
+  .nav{padding:6px 6px 2px}
+  .nav-label{font-size:10px;font-weight:700;letter-spacing:.14em;color:#F0A500;padding:2px 4px 4px}
+  .nav-label .dim{color:#97907F}
+  .nav-item{
+    display:flex;align-items:center;gap:8px;width:100%;text-align:left;
+    border:1px solid transparent;background:transparent;border-radius:1px;
+    padding:4px 6px;margin:1px 0;font-size:12px;color:#97907F;
+  }
+  .nav-item:hover{background:#151312;border-color:#38332C;color:#EDE6D6}
+  .nav-item[aria-current="page"]{background:#151312;border-color:#38332C;border-left:3px solid #F0A500;padding-left:4px;font-weight:700;color:#EDE6D6}
+  .nav-item .sq{width:8px;height:8px;border:1px solid #97907F;flex:0 0 8px;background:#151312}
+  .nav-item[aria-current="page"] .sq{background:#F0A500;border-color:#F0A500}
+  .nav-item .idx{color:#F0A500;font-weight:700;font-size:11px}
+  .nav-item .count{margin-left:auto;font-size:11px;color:#97907F;border:1px solid #38332C;background:#151312;padding:0 5px;line-height:15px;font-variant-numeric:tabular-nums}
+  .nav-item[aria-current="page"] .count{color:#151312;background:#F0A500;border-color:#F0A500;font-weight:700}
+  .quick-block{margin:8px 6px 6px;border:1px solid #38332C;background:#151312;border-radius:1px}
+  .quick-block h2{font-size:10px;font-weight:700;letter-spacing:.14em;margin:0;padding:4px 8px;border-bottom:1px solid #38332C;background:#1C1A17;color:#F0A500}
+  .quick-block h2 .dim{color:#97907F}
+  .quick-block ul{list-style:none;margin:0;padding:2px 8px}
+  .quick-block li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 0;border-bottom:1px solid #38332C;font-size:12px}
+  .quick-block li:last-child{border-bottom:0}
+  .quick-block .qb-foot{border-top:1px solid #38332C;padding:4px 8px}
+  .link-btn{border:0;background:transparent;color:#F0A500;padding:0;font-size:12px;border-radius:0}
+  .link-btn:hover{text-decoration:underline;background:transparent;color:#FFB000}
+  .side-readout{margin:0 6px 6px;border:1px solid #38332C;background:#151312;padding:5px 8px;font-size:11px}
+  .side-readout .sr-h{font-size:10px;letter-spacing:.14em;color:#97907F;border-bottom:1px solid #38332C;padding-bottom:4px;margin-bottom:4px;display:flex;justify-content:space-between}
+  .side-readout .sr-h b{color:#F0A500}
+  .sr-row{display:flex;justify-content:space-between;padding:1px 0;color:#97907F}
+  .sr-row .v{color:#EDE6D6;font-variant-numeric:tabular-nums}
+  .sr-row .v.amber{color:#F0A500;font-weight:700}
+  .segbar{display:flex;gap:3px;margin:5px 0 2px}
+  .segbar i{flex:1;height:10px;border:1px solid #38332C;background:#151312;display:block;min-width:0}
+  .segbar i.on{background:#F0A500;border-color:#F0A500}
+  .segbar-label{display:flex;justify-content:space-between;font-size:10px;color:#97907F;letter-spacing:.06em}
+  .sidebar-foot{margin-top:auto;border-top:1px solid #38332C;padding:5px 8px;background:#151312}
+  .sidebar-foot .sf-top{display:flex;justify-content:space-between;align-items:baseline}
+  .sidebar-foot .lbl{color:#97907F;font-size:11px;letter-spacing:.08em}
+  .sidebar-foot .val{font-weight:700;font-size:14px;color:#F0A500;font-variant-numeric:tabular-nums}
+  /* Main pane */
+  .main{flex:1;min-width:0;overflow-y:auto;overflow-x:hidden;background:#151312;padding:0}
+  .panel{padding:6px 8px 8px}
+  .panel[hidden]{display:none}
+  .pane-head{display:flex;align-items:baseline;gap:8px;padding-bottom:5px;border-bottom:1px solid #38332C;margin-bottom:6px;flex-wrap:wrap}
+  .pane-head .code{font-size:11px;font-weight:700;color:#F0A500;letter-spacing:.08em}
+  .pane-head h1{font-size:13px;margin:0;font-weight:700;letter-spacing:.1em}
+  .pane-head .meta{color:#97907F;font-size:11px}
+  .pane-head .head-right{margin-left:auto;font-size:11px;color:#97907F;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .pane-head .head-right strong{color:#F0A500;font-size:12px}
+  /* FROG banner */
+  .frog{
+    display:flex;align-items:center;gap:8px;background:#1C1A17;border:1px solid #38332C;border-left:4px solid #F0A500;
+    border-radius:1px;padding:5px 8px;margin-bottom:6px;
+  }
+  .frog-tag{font-size:10px;font-weight:700;letter-spacing:.1em;background:#F0A500;color:#151312;padding:2px 6px;flex:0 0 auto}
+  .frog .txt{min-width:0}
+  .frog .txt strong{font-size:12px}
+  .frog .txt span{color:#97907F}
+  .frog .state{margin-left:auto;font-size:11px;font-weight:700;color:#F0A500;white-space:nowrap;letter-spacing:.06em}
+  .led{display:inline-block;width:8px;height:8px;background:#151312;border:1px solid #38332C;vertical-align:0;margin-right:5px}
+  .led.on{background:#F0A500;border-color:#F0A500}
+  /* Timer / summary row */
+  .summary{display:flex;align-items:center;gap:12px;border:1px solid #38332C;border-radius:1px;padding:6px 8px;margin-bottom:6px;background:#1C1A17;flex-wrap:wrap}
+  .timer-block{display:flex;align-items:center;gap:10px;min-width:0}
+  .timer{font-size:24px;font-weight:700;line-height:1;color:#F0A500;font-variant-numeric:tabular-nums;letter-spacing:.02em;white-space:nowrap}
+  .cursor-block{display:inline-block;width:14px;height:8px;background:#F0A500;margin-left:6px;vertical-align:baseline}
+  @media (prefers-reduced-motion: no-preference){
+    .cursor-block{animation:blink 1s steps(1) infinite}
+    @keyframes blink{0%,55%{opacity:1}56%,100%{opacity:0}}
+  }
+  .timer-cap{color:#97907F;font-size:10px;letter-spacing:.1em;margin-top:2px;white-space:nowrap}
+  #startBtn{background:#F0A500;border-color:#F0A500;color:#151312;font-weight:700;padding:4px 10px;display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+  #startBtn:hover{background:#FFB000;border-color:#FFB000}
+  #startBtn kbd{border-color:#151312;color:#151312;background:transparent}
+  .summary-stats{display:flex;gap:0;margin-left:auto;border:1px solid #38332C;border-radius:1px;overflow:hidden;flex-wrap:wrap}
+  .sstat{padding:4px 8px;border-right:1px solid #38332C;background:#151312;min-width:92px}
+  .sstat:last-child{border-right:0}
+  .sstat .k{font-size:9.5px;text-transform:uppercase;letter-spacing:.1em;color:#97907F;font-weight:700}
+  .sstat .v{font-weight:700;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .sstat .v.amber{color:#F0A500}
+  .sstat .v small{font-weight:400;color:#97907F;font-size:11px}
+  .credit-strip{display:flex;align-items:center;gap:8px;border:1px solid #38332C;background:#1C1A17;padding:4px 8px;margin-bottom:6px}
+  .credit-strip .cs-k{font-size:10px;letter-spacing:.12em;color:#97907F;font-weight:700;white-space:nowrap}
+  .credit-strip .segbar{flex:1;margin:0}
+  .credit-strip .cs-v{color:#F0A500;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;font-size:11px}
+  /* Sections + tables */
+  .section-head{display:flex;align-items:baseline;gap:8px;margin:8px 0 4px;flex-wrap:wrap}
+  .section-head:first-of-type{margin-top:0}
+  .section-head .code{font-size:11px;font-weight:700;color:#F0A500}
+  .section-head h2{font-size:12px;margin:0;font-weight:700;letter-spacing:.08em}
+  .section-head .hint{color:#97907F;font-size:11px;font-variant-numeric:tabular-nums}
+  .section-head .spacer{margin-left:auto}
+  .tblwrap{border:1px solid #38332C;border-radius:1px;overflow:hidden;overflow-x:auto}
+  table{border-collapse:collapse;width:100%;font-size:12px;min-width:0}
+  thead th{
+    background:#1C1A17;text-align:left;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.1em;
+    color:#97907F;padding:4px 8px;border-bottom:1px solid #38332C;white-space:nowrap;
+  }
+  tbody td{padding:4px 8px;border-bottom:1px solid #38332C;vertical-align:middle;overflow-wrap:anywhere}
+  tbody tr:last-child td{border-bottom:0}
+  tbody tr:nth-child(even) td{background:#1C1A17}
+  td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+  td.ctr,th.ctr{text-align:center}
+  .tid{color:#97907F;font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .prio{font-weight:700;color:#F0A500;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .muted{color:#97907F}
+  .amber{color:#F0A500}
+  tr.done td.taskname{color:#97907F;text-decoration:line-through}
+  tr.done td{color:#97907F}
+  tr.done .statecode{color:#F0A500;font-weight:700}
+  input[type="checkbox"]{width:13px;height:13px;accent-color:#F0A500;margin:0;vertical-align:middle;cursor:pointer}
+  .task-input{border:0;background:transparent;font:inherit;color:#F0A500;width:100%;padding:0;min-width:0}
+  .statecode{font-weight:700;white-space:nowrap;letter-spacing:.06em;font-size:11px}
+  .status{font-weight:700;white-space:nowrap;letter-spacing:.06em;font-size:11px}
+  .status.allowed{color:#EDE6D6}
+  .status.blocked{color:#F0A500}
+  .status.neutral{color:#97907F;font-weight:400}
+  .status::before{content:"";display:inline-block;width:7px;height:7px;margin-right:6px;background:currentColor;vertical-align:1px}
+  .status.neutral::before{background:#38332C}
+  .minbar{font-size:11px;letter-spacing:1px;white-space:nowrap;color:#38332C}
+  .minbar .fill{color:#F0A500}
+  .minbar.dim .fill{color:#97907F}
+  .small-btn{padding:2px 8px;font-size:11px;white-space:nowrap}
+  .warn-strip{background:#1C1A17;border:1px solid #38332C;border-left:4px solid #F0A500;border-radius:1px;padding:5px 8px;margin-bottom:6px;font-size:12px;color:#F0A500;font-weight:700;letter-spacing:.04em}
+  .warn-strip strong{font-weight:700}
+  .note{color:#97907F;font-size:11px;margin:4px 0 0}
+  /* Segmented control */
+  .seg{display:inline-flex;border:1px solid #38332C;border-radius:1px;overflow:hidden;background:#151312;vertical-align:middle}
+  .seg button{border:0;border-radius:0;padding:3px 12px;font-size:12px;background:#151312;color:#97907F}
+  .seg button + button{border-left:1px solid #38332C}
+  .seg button[aria-pressed="true"]{background:#F0A500;color:#151312;font-weight:700}
+  .seg button[aria-pressed="true"]:hover{background:#FFB000}
+  /* Definition / settings rows */
+  .rows{border:1px solid #38332C;border-radius:1px;overflow:hidden}
+  .row{display:flex;align-items:center;gap:10px;padding:5px 8px;border-bottom:1px solid #38332C;background:#151312}
+  .row:nth-child(even){background:#1C1A17}
+  .row:last-child{border-bottom:0}
+  .row .grow{flex:1;min-width:0}
+  .row .rlabel{font-weight:700}
+  .row .rlabel .code{color:#F0A500;font-size:11px;margin-right:6px}
+  .row .rdesc{color:#97907F;font-size:11px}
+  .row .rstatus{font-size:11px;font-weight:700;min-width:84px;text-align:right;letter-spacing:.06em;font-variant-numeric:tabular-nums}
+  .row .rstatus.on{color:#F0A500}
+  .row .rstatus.off{color:#97907F}
+  .row .rstatus.conn{color:#F0A500}
+  .switch{width:36px;height:18px;flex:0 0 36px;border-radius:1px;background:#151312;position:relative;padding:0;border:1px solid #97907F}
+  .switch .knob{position:absolute;top:2px;left:2px;width:12px;height:12px;background:#97907F}
+  .switch .s-led{position:absolute;top:5px;right:4px;width:7px;height:7px;background:#38332C}
+  .switch[aria-checked="true"]{background:#151312;border-color:#F0A500}
+  .switch[aria-checked="true"] .knob{left:20px;background:#F0A500}
+  .switch[aria-checked="true"] .s-led{background:#F0A500}
+  .switch:hover{border-color:#EDE6D6}
+  .dl{display:grid;grid-template-columns:170px 1fr;border:1px solid #38332C;border-radius:1px;overflow:hidden}
+  .dl dt{background:#1C1A17;font-weight:700;padding:5px 8px;border-bottom:1px solid #38332C;border-right:1px solid #38332C;font-size:11px;letter-spacing:.08em;color:#97907F}
+  .dl dt .code{color:#F0A500}
+  .dl dd{margin:0;padding:5px 8px;border-bottom:1px solid #38332C;font-variant-numeric:tabular-nums}
+  .dl dt:last-of-type,.dl dd:last-of-type{border-bottom:0}
+  .signout{margin-top:8px;padding:4px 12px;font-weight:700}
+  .group-box{border:1px solid #38332C;border-radius:1px;padding:6px 8px;margin-top:8px;background:#1C1A17}
+  .group-box .g-title{font-weight:700}
+  .group-box .g-title .code{color:#F0A500;font-size:11px;margin-right:6px}
+  .group-box .g-meta{color:#97907F;font-size:11px;margin:2px 0 6px;font-variant-numeric:tabular-nums}
+  .group-box .segbar{max-width:420px;margin:6px 0 0}
+  .toolbar .right .dotsep{margin:0 4px;color:#38332C}
+  /* Status bar — extra cockpit fields */
+  .statusbar{
+    flex:0 0 auto;min-height:24px;background:#1C1A17;border-top:1px solid #38332C;
+    display:flex;align-items:center;gap:8px;padding:3px 8px;font-size:11px;color:#EDE6D6;white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums;
+  }
+  .statusbar .sep{color:#38332C}
+  .statusbar .left{display:flex;align-items:center;gap:8px;overflow:hidden}
+  .statusbar .right{margin-left:auto;color:#97907F;overflow:hidden;text-overflow:ellipsis}
+  .statusbar .ready-sq{width:8px;height:8px;background:#F0A500;flex:0 0 8px}
+  .statusbar .field b{color:#F0A500;font-weight:700}
+  .statusbar .field .k{color:#97907F;letter-spacing:.06em}
+  @media (prefers-reduced-motion: reduce){
+    *,*::before,*::after{transition:none !important;animation:none !important}
+  }
+</style>
+</head>
+<body>
+<div class="window" id="window" aria-label="FocusLock application window">
+
+  <!-- Title bar -->
+  <div class="titlebar">
+    <div class="app-icon" aria-hidden="true">FL</div>
+    <div class="title">FOCUSLOCK <span id="titleContext">— FOCUS</span> <span class="mix">// MIX-D COCKPIT</span></div>
+    <div class="win-controls" role="group" aria-label="Window controls">
+      <button type="button" aria-label="Minimize"><span class="glyph-min" aria-hidden="true"></span></button>
+      <button type="button" aria-label="Maximize"><span class="glyph-max" aria-hidden="true"></span></button>
+      <button type="button" class="close" aria-label="Close">✕</button>
+    </div>
+  </div>
+
+  <!-- Toolbar -->
+  <div class="toolbar" role="toolbar" aria-label="Main toolbar">
+    <div class="menu-labels" aria-label="Menu">
+      <button type="button">File</button>
+      <button type="button">Edit</button>
+      <button type="button">View</button>
+      <button type="button">Session</button>
+      <button type="button">Help</button>
+    </div>
+    <div class="vsep" aria-hidden="true"></div>
+    <button type="button" class="tool-btn" id="newTaskBtn"><span class="kb">[N]</span>ew task</button>
+    <button type="button" class="tool-btn primary" id="toolbarStartBtn" aria-pressed="false"><span id="toolbarStartLabel">▶ Start session</span> <kbd aria-hidden="true">[Space]</kbd></button>
+    <button type="button" class="tool-btn" id="syncBtn"><span class="kb">[S]</span>ync</button>
+    <div class="right">TUE 9 DEC<span class="dotsep">·</span>ALEX R.<span class="dotsep">·</span>CREDIT <strong>02:03:00</strong></div>
+  </div>
+
+  <div class="body">
+    <!-- Sidebar / master -->
+    <aside class="sidebar">
+      <div class="user-block">
+        <div class="avatar" aria-hidden="true">AR</div>
+        <div>
+          <div class="name">Alex R.</div>
+          <div class="sub">Tue 9 Dec · <b>Review PC</b></div>
+        </div>
+      </div>
+
+      <nav class="nav" aria-label="Primary">
+        <div class="nav-label">// WORKSPACE <span class="dim">· 05</span></div>
+        <button type="button" class="nav-item" data-pane="focus" aria-current="page"><span class="idx" aria-hidden="true">01</span><span class="sq" aria-hidden="true"></span>Focus</button>
+        <button type="button" class="nav-item" data-pane="boundaries"><span class="idx" aria-hidden="true">02</span><span class="sq" aria-hidden="true"></span>Boundaries<span class="count">6</span></button>
+        <button type="button" class="nav-item" data-pane="permalock"><span class="idx" aria-hidden="true">03</span><span class="sq" aria-hidden="true"></span>Permalock<span class="count">2</span></button>
+        <button type="button" class="nav-item" data-pane="settings"><span class="idx" aria-hidden="true">04</span><span class="sq" aria-hidden="true"></span>Settings</button>
+        <button type="button" class="nav-item" data-pane="account"><span class="idx" aria-hidden="true">05</span><span class="sq" aria-hidden="true"></span>Account</button>
+      </nav>
+
+      <div class="quick-block">
+        <h2>// QUICK BLOCK <span class="dim">· QB-01</span></h2>
+        <ul>
+          <li><span>youtube.com</span><span class="status blocked">Blocked</span></li>
+          <li><span>reddit.com</span><span class="status blocked">Blocked</span></li>
+          <li><span>Spotify</span><span class="status blocked">Blocked</span></li>
+          <li><span>Code Editor</span><span class="status allowed">Allowed</span></li>
+        </ul>
+        <div class="qb-foot"><button type="button" class="link-btn" data-goto="boundaries">View boundaries →</button></div>
+      </div>
+
+      <div class="side-readout" aria-label="Device readouts">
+        <div class="sr-h"><span>DEVICE STATUS</span><b>CH-01</b></div>
+        <div class="sr-row"><span>MODE</span><span class="v amber" id="sideMode">STRICT</span></div>
+        <div class="sr-row"><span>DEV</span><span class="v">REVIEW-PC</span></div>
+        <div class="sr-row"><span>SYNC</span><span class="v"><span class="led on" aria-hidden="true"></span><span class="last-sync">09:41</span></span></div>
+        <div class="sr-row"><span>FROG</span><span class="v amber">ACTIVE</span></div>
+      </div>
+
+      <div class="sidebar-foot">
+        <div class="sf-top"><span class="lbl">CREDIT REMAINING</span><span class="val">02:03:00</span></div>
+        <div class="segbar" id="creditSegsSide" aria-hidden="true"></div>
+        <div class="segbar-label"><span>02:03 LEFT</span><span>7380s</span></div>
+      </div>
+    </aside>
+
+    <!-- Main / detail -->
+    <main class="main" id="mainPane">
+
+      <!-- ============ FOCUS ============ -->
+      <section class="panel" data-panel="focus" aria-label="Focus">
+        <div class="pane-head">
+          <span class="code">// 01</span>
+          <h1>FOCUS</h1>
+          <span class="meta">TUE 9 DEC · ALEX R. · REVIEW-PC</span>
+          <span class="head-right">CREDIT <strong>02:03:00</strong> · SESSION <strong id="headSession">25:00</strong></span>
+        </div>
+
+        <div class="frog" role="note" aria-label="Current FROG task">
+          <span class="frog-tag">FROG</span>
+          <div class="txt"><strong>Finish TickTick sync review</strong> <span>— blocking active until complete.</span></div>
+          <span class="state"><span class="led on" aria-hidden="true"></span>BLOCKING ACTIVE</span>
+        </div>
+
+        <div class="summary">
+          <div class="timer-block">
+            <div>
+              <div class="timer"><span id="timerDisplay">25:00</span><span class="cursor-block" aria-hidden="true"></span></div>
+              <div class="timer-cap">FOCUS SESSION · 25 MIN</div>
+            </div>
+            <button type="button" id="startBtn" aria-pressed="false"><span id="startLabel">Start</span> <kbd aria-hidden="true">[Space]</kbd></button>
+          </div>
+          <div class="summary-stats" aria-label="Summary">
+            <div class="sstat"><div class="k">Credit</div><div class="v amber">02:03:00 <small>7380s</small></div></div>
+            <div class="sstat"><div class="k">Remaining</div><div class="v amber" id="statRemaining">25:00</div></div>
+            <div class="sstat"><div class="k">Elapsed</div><div class="v" id="statElapsed">00:00</div></div>
+            <div class="sstat"><div class="k">Device · FROG</div><div class="v">REVIEW-PC · <small>P5</small></div></div>
+          </div>
+        </div>
+
+        <div class="credit-strip" aria-label="Credit and session progress">
+          <span class="cs-k">CREDIT</span>
+          <div class="segbar" id="creditSegs" aria-hidden="true"></div>
+          <span class="cs-v">02:03:00</span>
+          <span class="cs-k">SESSION</span>
+          <div class="segbar" id="sessionSegs" aria-hidden="true"></div>
+          <span class="cs-v" id="stripSession">25:00</span>
+        </div>
+
+        <div class="section-head">
+          <h2><span class="code">// TASKS</span></h2><span class="hint">TICKTICK · SYNCED <span class="last-sync">09:41</span> · <span id="taskCounts">03 OPEN · 01 DONE</span></span>
+          <span class="spacer"></span>
+          <button type="button" class="small-btn" id="newTaskBtn2"><span class="kb">[N]</span>ew task</button>
+        </div>
+        <div class="tblwrap">
+          <table id="tasksTable">
+            <thead>
+              <tr>
+                <th scope="col" class="ctr" style="width:38px">DONE</th>
+                <th scope="col" style="width:76px">ID</th>
+                <th scope="col">TASK</th>
+                <th scope="col" style="width:64px">PRI</th>
+                <th scope="col" class="num" style="width:76px">EST</th>
+                <th scope="col" style="width:76px">STATE</th>
+              </tr>
+            </thead>
+            <tbody id="tasksBody">
+              <tr>
+                <td class="ctr"><input type="checkbox" aria-label="Mark Ship TickTick Desktop Sync done"></td>
+                <td class="tid">T-1042</td>
+                <td class="taskname">Ship TickTick Desktop Sync</td>
+                <td class="prio">P5</td>
+                <td class="num">25m</td>
+                <td><span class="statecode">OPEN</span></td>
+              </tr>
+              <tr>
+                <td class="ctr"><input type="checkbox" aria-label="Mark Review design tokens done"></td>
+                <td class="tid">T-1043</td>
+                <td class="taskname">Review design tokens</td>
+                <td class="prio">P3</td>
+                <td class="num">15m</td>
+                <td><span class="statecode">OPEN</span></td>
+              </tr>
+              <tr>
+                <td class="ctr"><input type="checkbox" aria-label="Mark Prepare 1:1 notes done"></td>
+                <td class="tid">T-1044</td>
+                <td class="taskname">Prepare 1:1 notes</td>
+                <td><span class="muted">—</span></td>
+                <td class="num">10m</td>
+                <td><span class="statecode">OPEN</span></td>
+              </tr>
+              <tr class="done">
+                <td class="ctr"><input type="checkbox" checked aria-label="Mark Clear inbox to zero not done"></td>
+                <td class="tid">T-1045</td>
+                <td class="taskname">Clear inbox to zero</td>
+                <td><span class="muted">—</span></td>
+                <td class="num">done</td>
+                <td><span class="statecode">DONE</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="section-head"><h2><span class="code">// USAGE TODAY</span></h2><span class="hint">REVIEW-PC · DAY LOG</span></div>
+        <div class="tblwrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">DEVICE / APP</th>
+                <th scope="col" class="num" style="width:72px">MIN</th>
+                <th scope="col" class="num" style="width:84px">TIME</th>
+                <th scope="col" style="width:150px">LOAD</th>
+                <th scope="col" style="width:116px">STATUS</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td>Review PC</td><td class="num">102m</td><td class="num">1h42m</td><td><span class="minbar" role="img" aria-label="Review PC usage 102 minutes"><span class="fill">██████████████</span>░░░░</span></td><td><span class="status neutral">This device</span></td></tr>
+              <tr><td>Code Editor</td><td class="num">58m</td><td class="num">58m</td><td><span class="minbar" role="img" aria-label="Code Editor usage 58 minutes, allowed"><span class="fill">████████</span>░░░░░░░░░░</span></td><td><span class="status allowed">Allowed</span></td></tr>
+              <tr><td>Spotify</td><td class="num">12m</td><td class="num">12m</td><td><span class="minbar dim" role="img" aria-label="Spotify usage 12 minutes, blocked"><span class="fill">██</span>░░░░░░░░░░░░░░░░</span></td><td><span class="status blocked">Blocked</span></td></tr>
+              <tr><td>YouTube</td><td class="num">0m</td><td class="num">0m</td><td><span class="minbar dim" role="img" aria-label="YouTube usage 0 minutes, blocked"><span class="fill"></span>░░░░░░░░░░░░░░░░░░</span></td><td><span class="status blocked">Blocked</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="note">// AMBER = BLOCKED · PALE = ALLOWED · GREY = THIS DEVICE ONLY</p>
+      </section>
+
+      <!-- ============ BOUNDARIES ============ -->
+      <section class="panel" data-panel="boundaries" aria-label="Boundaries" hidden>
+        <div class="pane-head">
+          <span class="code">// 02</span>
+          <h1>BOUNDARIES</h1>
+          <span class="meta">WEBSITES &amp; APPS BLOCKED DURING FOCUS</span>
+          <span class="head-right">CREDIT <strong>02:03:00</strong> · HELD <strong>04</strong></span>
+        </div>
+
+        <div class="section-head"><h2><span class="code">// WEBSITES</span></h2><span class="hint">03 HOSTS · SYNC <span class="last-sync">09:41</span></span></div>
+        <div class="tblwrap">
+          <table>
+            <thead><tr><th scope="col" style="width:64px">ID</th><th scope="col">WEBSITE</th><th scope="col" style="width:76px">TYPE</th><th scope="col" style="width:128px">STATUS</th><th scope="col" style="width:96px">ACTION</th></tr></thead>
+            <tbody>
+              <tr><td class="tid">W-01</td><td>youtube.com</td><td class="muted">SITE</td><td><span class="status blocked">Blocked</span></td><td><button type="button" class="small-btn row-toggle">Allow</button></td></tr>
+              <tr><td class="tid">W-02</td><td>reddit.com</td><td class="muted">SITE</td><td><span class="status blocked">Blocked</span></td><td><button type="button" class="small-btn row-toggle">Allow</button></td></tr>
+              <tr><td class="tid">W-03</td><td>docs.google.com</td><td class="muted">SITE</td><td><span class="status allowed">Allowed</span></td><td><button type="button" class="small-btn row-toggle">Block</button></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="section-head"><h2><span class="code">// APPS</span></h2><span class="hint">03 APPS · ENFORCEMENT ACTIVE</span></div>
+        <div class="tblwrap">
+          <table>
+            <thead><tr><th scope="col" style="width:64px">ID</th><th scope="col">APP</th><th scope="col" style="width:76px">TYPE</th><th scope="col" style="width:128px">STATUS</th><th scope="col" style="width:96px">ACTION</th></tr></thead>
+            <tbody>
+              <tr><td class="tid">A-01</td><td>Spotify</td><td class="muted">APP</td><td><span class="status blocked">Blocked</span></td><td><button type="button" class="small-btn row-toggle">Allow</button></td></tr>
+              <tr><td class="tid">A-02</td><td>YouTube</td><td class="muted">APP</td><td><span class="status blocked">Blocked</span></td><td><button type="button" class="small-btn row-toggle">Allow</button></td></tr>
+              <tr><td class="tid">A-03</td><td>Code Editor</td><td class="muted">APP</td><td><span class="status allowed">Allowed</span></td><td><button type="button" class="small-btn row-toggle">Block</button></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="group-box">
+          <div class="g-title"><span class="code">G-01 //</span>Study group</div>
+          <div class="g-meta">60m/day · Members: Code Editor, Google Docs · USED 0m / 60m</div>
+          <div class="seg" role="group" aria-label="Study group mode">
+            <button type="button" aria-pressed="true" data-seg="block">Block</button>
+            <button type="button" aria-pressed="false" data-seg="limit">Limit</button>
+          </div>
+          <span class="muted" id="segStatus" style="margin-left:8px;font-size:11px">Mode: Block</span>
+          <div class="segbar" id="studySegs" aria-hidden="true"></div>
+          <div class="segbar-label" style="max-width:420px"><span>00m USED</span><span>60m/DAY CAP</span></div>
+        </div>
+      </section>
+
+      <!-- ============ PERMALOCK ============ -->
+      <section class="panel" data-panel="permalock" aria-label="Permalock" hidden>
+        <div class="pane-head">
+          <span class="code">// 03</span>
+          <h1>PERMALOCK</h1>
+          <span class="meta">PERMANENT BLOCKS · SEALED</span>
+          <span class="head-right">ENTRIES <strong>02</strong> · SEAL <strong>PASS</strong></span>
+        </div>
+        <div class="warn-strip" role="alert">// WARNING: PERMANENT BLOCKS CANNOT BE REMOVED.</div>
+        <div class="tblwrap">
+          <table>
+            <thead><tr><th scope="col" style="width:64px">ID</th><th scope="col">DOMAIN</th><th scope="col" style="width:130px">TYPE</th><th scope="col" style="width:110px">STATE</th><th scope="col" style="width:120px">ACTION</th></tr></thead>
+            <tbody>
+              <tr><td class="tid">P-01</td><td>youtube.com</td><td>PERMANENT</td><td><span class="statecode amber">SEALED</span></td><td><button type="button" class="small-btn" disabled aria-describedby="permNote">Remove</button></td></tr>
+              <tr><td class="tid">P-02</td><td>reddit.com</td><td>PERMANENT</td><td><span class="statecode amber">SEALED</span></td><td><button type="button" class="small-btn" disabled aria-describedby="permNote">Remove</button></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="note" id="permNote">// REMOVE IS DISABLED FOR PERMANENT ENTRIES. TO CHANGE THIS LIST, CREATE A NEW BOUNDARIES RULE INSTEAD.</p>
+      </section>
+
+      <!-- ============ SETTINGS ============ -->
+      <section class="panel" data-panel="settings" aria-label="Settings" hidden>
+        <div class="pane-head">
+          <span class="code">// 04</span>
+          <h1>SETTINGS</h1>
+          <span class="meta">PREFERENCES FOR ALEX R. · CH_CFG</span>
+          <span class="head-right">VERIFY <strong>OK</strong></span>
+        </div>
+        <div class="rows" id="settingsRows">
+          <div class="row">
+            <div class="grow"><div class="rlabel"><span class="code">S-01</span>Strict mode</div><div class="rdesc">No skipping blocks during a session</div></div>
+            <span class="rstatus on" data-status id="status-strict">ON</span>
+            <button type="button" class="switch" role="switch" aria-checked="true" aria-label="Strict mode" data-setting="strict"><span class="knob"></span><span class="s-led"></span></button>
+          </div>
+          <div class="row">
+            <div class="grow"><div class="rlabel"><span class="code">S-02</span>TickTick</div><div class="rdesc">Task sync for the Focus list</div></div>
+            <span class="rstatus conn" data-status id="status-ticktick">CONNECTED</span>
+            <button type="button" class="switch" role="switch" aria-checked="true" aria-label="TickTick" data-setting="ticktick"><span class="knob"></span><span class="s-led"></span></button>
+          </div>
+          <div class="row">
+            <div class="grow"><div class="rlabel"><span class="code">S-03</span>Large text</div><div class="rdesc">Increase interface text size</div></div>
+            <span class="rstatus off" data-status id="status-largetext">OFF</span>
+            <button type="button" class="switch" role="switch" aria-checked="false" aria-label="Large text" data-setting="largetext"><span class="knob"></span><span class="s-led"></span></button>
+          </div>
+          <div class="row">
+            <div class="grow"><div class="rlabel"><span class="code">S-04</span>Daily priority routine</div><div class="rdesc">Morning FROG selection prompt</div></div>
+            <span class="rstatus on" data-status id="status-daily">ON</span>
+            <button type="button" class="switch" role="switch" aria-checked="true" aria-label="Daily priority routine" data-setting="daily"><span class="knob"></span><span class="s-led"></span></button>
+          </div>
+        </div>
+        <p class="note">// TOGGLE A SWITCH TO UPDATE ITS STATUS TEXT IMMEDIATELY.</p>
+      </section>
+
+      <!-- ============ ACCOUNT ============ -->
+      <section class="panel" data-panel="account" aria-label="Account" hidden>
+        <div class="pane-head">
+          <span class="code">// 05</span>
+          <h1>ACCOUNT</h1>
+          <span class="meta">ALEX R. · TUE 9 DEC · USER FILE A.R.</span>
+          <span class="head-right">CREDIT <strong>02:03:00</strong></span>
+        </div>
+        <dl class="dl">
+          <dt><span class="code">A-01 //</span> DEVICE</dt><dd>Review PC</dd>
+          <dt><span class="code">A-02 //</span> SYNC STATUS</dt><dd><span class="status allowed" id="accountSyncStatus">Synced</span></dd>
+          <dt><span class="code">A-03 //</span> LAST SYNC</dt><dd class="last-sync">09:41</dd>
+          <dt><span class="code">A-04 //</span> CREDIT REMAINING</dt><dd>2:03 (02:03:00 · 7380s)</dd>
+          <dt><span class="code">A-05 //</span> MODE</dt><dd id="acctMode">STRICT · FROG BLOCK ACTIVE</dd>
+        </dl>
+        <button type="button" class="signout" id="signOutBtn">Sign out</button>
+        <span class="muted" id="signOutMsg" role="status" style="margin-left:8px;font-size:11px"></span>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- Status bar -->
+  <footer class="statusbar" aria-label="Status bar">
+    <div class="left">
+      <span class="ready-sq" aria-hidden="true"></span>
+      <span id="statusState">Ready</span>
+      <span class="sep" aria-hidden="true">·</span>
+      <span class="field"><span class="k">CREDIT</span> <b>02:03:00</b></span>
+      <span class="sep" aria-hidden="true">·</span>
+      <span class="field"><span class="k">SESSION</span> <b id="statusSession">25:00</b></span>
+      <span class="sep" aria-hidden="true">·</span>
+      <span class="field"><span class="k">MODE</span> <b id="statusMode">STRICT</b></span>
+      <span class="sep" aria-hidden="true">·</span>
+      <span class="field"><span class="k">SYNC</span> <b class="last-sync">09:41</b></span>
+      <span class="sep" aria-hidden="true">·</span>
+      <span class="field"><span class="k">DEV</span> REVIEW-PC</span>
+      <span class="sep" aria-hidden="true">·</span>
+      <span class="field"><span class="k">FROG</span> <b>ACTIVE</b></span>
+    </div>
+    <span class="right" id="statusRight">TICKTICK CONNECTED</span>
+  </footer>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var $ = function(s, c){ return (c||document).querySelector(s); };
+  var $$ = function(s, c){ return Array.prototype.slice.call((c||document).querySelectorAll(s)); };
+
+  /* ---- Block-segment bars (CSS divs, cockpit signature) ---- */
+  function buildSegs(id, filled, total){
+    var el = document.getElementById(id); if(!el) return [];
+    var out = [];
+    for(var i=0;i<total;i++){ var s=document.createElement("i"); if(i<filled) s.className="on"; el.appendChild(s); out.push(s); }
+    return out;
+  }
+  buildSegs("creditSegsSide", 14, 20);
+  buildSegs("creditSegs", 14, 20);
+  buildSegs("studySegs", 0, 12);
+  var sessionSegEls = buildSegs("sessionSegs", 0, 20);
+
+  /* ---- Sidebar pane switching ---- */
+  var navItems = $$(".nav-item");
+  var panels = $$("[data-panel]");
+  var titleContext = $("#titleContext");
+  var names = {focus:"FOCUS", boundaries:"BOUNDARIES", permalock:"PERMALOCK", settings:"SETTINGS", account:"ACCOUNT"};
+  function showPane(key){
+    panels.forEach(function(p){ p.hidden = p.getAttribute("data-panel") !== key; });
+    navItems.forEach(function(b){
+      if(b.getAttribute("data-pane") === key){ b.setAttribute("aria-current","page"); }
+      else { b.removeAttribute("aria-current"); }
+    });
+    titleContext.textContent = "— " + (names[key] || key);
+    $("#mainPane").scrollTop = 0;
+  }
+  navItems.forEach(function(b){ b.addEventListener("click", function(){ showPane(b.getAttribute("data-pane")); }); });
+  $$("[data-goto]").forEach(function(b){ b.addEventListener("click", function(){ showPane(b.getAttribute("data-goto")); }); });
+
+  /* ---- Timer / Start session — synced everywhere ---- */
+  var TOTAL = 25 * 60, remaining = TOTAL, timerId = null;
+  var display = $("#timerDisplay"), startBtn = $("#startBtn"), startLabel = $("#startLabel");
+  var toolbarBtn = $("#toolbarStartBtn"), toolbarLabel = $("#toolbarStartLabel");
+  var statusState = $("#statusState");
+  function fmt(s){ var m = Math.floor(s/60), r = s%60; return (m<10?"0":"")+m+":"+(r<10?"0":"")+r; }
+  function renderTimer(){
+    var t = fmt(remaining), e = fmt(TOTAL - remaining);
+    display.textContent = t;
+    var sr=$("#statRemaining"); if(sr) sr.textContent=t;
+    var se=$("#statElapsed"); if(se) se.textContent=e;
+    var hs=$("#headSession"); if(hs) hs.textContent=t;
+    var ss=$("#statusSession"); if(ss) ss.textContent=t;
+    var st=$("#stripSession"); if(st) st.textContent=t;
+    var filled = Math.round(((TOTAL-remaining)/TOTAL)*sessionSegEls.length);
+    sessionSegEls.forEach(function(el,idx){ el.classList.toggle("on", idx<filled); });
+  }
+  function setRunning(running){
+    startBtn.setAttribute("aria-pressed", running ? "true" : "false");
+    toolbarBtn.setAttribute("aria-pressed", running ? "true" : "false");
+    startLabel.textContent = running ? "Pause" : (remaining < TOTAL && remaining > 0 ? "Resume" : "Start");
+    toolbarLabel.textContent = running ? "❚❚ Pause session" : (remaining < TOTAL && remaining > 0 ? "▶ Resume session" : "▶ Start session");
+  }
+  function stopTimer(reset){
+    if(timerId){ clearInterval(timerId); timerId = null; }
+    if(reset){ remaining = TOTAL; renderTimer(); }
+    setRunning(false);
+  }
+  function toggleTimer(){
+    if(timerId){
+      stopTimer(false);
+      statusState.textContent = "Paused · " + fmt(remaining) + " remaining";
+    } else {
+      if(remaining <= 0){ remaining = TOTAL; }
+      renderTimer();
+      statusState.textContent = "Focus session running · FROG: Finish TickTick sync review";
+      timerId = setInterval(function(){
+        remaining--;
+        if(remaining <= 0){ remaining = 0; renderTimer(); stopTimer(false); statusState.textContent = "Session complete · 25:00"; startLabel.textContent = "Start"; toolbarLabel.textContent = "▶ Start session"; return; }
+        renderTimer();
+      }, 1000);
+      setRunning(true);
+    }
+  }
+  startBtn.addEventListener("click", toggleTimer);
+  toolbarBtn.addEventListener("click", function(){
+    showPane("focus");
+    toggleTimer();
+  });
+  /* Space toggles timer only when focus is not on a button/input — avoids double-toggle,
+     since a focused button already activates on Space natively. */
+  document.addEventListener("keydown", function(e){
+    var t = e.target;
+    var tag = t && t.tagName;
+    if(tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "BUTTON" || (t && t.isContentEditable)) return;
+    if(e.code === "Space"){
+      e.preventDefault();
+      toggleTimer();
+    } else if(e.key === "n" || e.key === "N"){
+      e.preventDefault();
+      addTask();
+    } else if(e.key === "s" || e.key === "S"){
+      e.preventDefault();
+      doSync();
+    }
+  });
+  renderTimer();
+
+  /* ---- Sync ---- */
+  var syncBtn = $("#syncBtn");
+  function doSync(){
+    if(syncBtn.disabled) return;
+    syncBtn.disabled = true;
+    statusState.textContent = "Syncing…";
+    setTimeout(function(){
+      var now = new Date();
+      var hh = (now.getHours()<10?"0":"")+now.getHours(), mm = (now.getMinutes()<10?"0":"")+now.getMinutes();
+      var t = hh + ":" + mm;
+      $$(".last-sync").forEach(function(el){ el.textContent = t; });
+      statusState.textContent = timerId ? "Focus session running · Synced " + t : "Ready";
+      syncBtn.disabled = false;
+    }, 450);
+  }
+  syncBtn.addEventListener("click", doSync);
+
+  /* ---- Tasks: checkbox strike + STATE code + counts ---- */
+  function refreshTaskCounts(){
+    var rows = $$("#tasksBody tr");
+    var open=0, done=0;
+    rows.forEach(function(r){ if(r.classList.contains("done")) done++; else open++; });
+    var el=$("#taskCounts");
+    if(el) el.textContent = (open<10?"0":"")+open+" OPEN · "+(done<10?"0":"")+done+" DONE";
+  }
+  function syncStateCell(tr){
+    var cell = tr.querySelector(".statecode");
+    if(cell) cell.textContent = tr.classList.contains("done") ? "DONE" : "OPEN";
+  }
+  $("#tasksBody").addEventListener("change", function(e){
+    var cb = e.target;
+    if(cb.type !== "checkbox") return;
+    var tr = cb.closest("tr");
+    if(tr){ tr.classList.toggle("done", cb.checked); syncStateCell(tr); refreshTaskCounts(); }
+  });
+  refreshTaskCounts();
+
+  /* ---- New task ---- */
+  var nextId = 1046;
+  function addTask(){
+    showPane("focus");
+    var body = $("#tasksBody");
+    var tr = document.createElement("tr");
+    var name = "Untitled task";
+    var id = "T-" + (nextId++);
+    tr.innerHTML =
+      '<td class="ctr"><input type="checkbox" aria-label="Mark ' + name + ' done"></td>' +
+      '<td class="tid">' + id + '</td>' +
+      '<td class="taskname"><input class="task-input" type="text" value="' + name + '" aria-label="Task name"></td>' +
+      '<td class="prio">—</td><td class="num">—</td>' +
+      '<td><span class="statecode">OPEN</span></td>';
+    body.insertBefore(tr, body.firstChild);
+    refreshTaskCounts();
+    var input = tr.querySelector(".task-input");
+    input.focus(); input.select();
+    statusState.textContent = "New task added · " + id;
+  }
+  $("#newTaskBtn").addEventListener("click", addTask);
+  var nt2 = $("#newTaskBtn2"); if(nt2) nt2.addEventListener("click", addTask);
+
+  /* ---- Boundaries: Allow/Block row toggles ---- */
+  $$(".row-toggle").forEach(function(btn){
+    btn.addEventListener("click", function(){
+      var tr = btn.closest("tr"); if(!tr) return;
+      var st = tr.querySelector(".status"); if(!st) return;
+      var blocked = st.classList.contains("blocked");
+      st.classList.toggle("blocked", !blocked);
+      st.classList.toggle("allowed", blocked);
+      st.textContent = blocked ? "Allowed" : "Blocked";
+      btn.textContent = blocked ? "Block" : "Allow";
+    });
+  });
+
+  /* ---- Segmented Block/Limit ---- */
+  var segBtns = $$(".seg button"), segStatus = $("#segStatus");
+  segBtns.forEach(function(btn){
+    btn.addEventListener("click", function(){
+      segBtns.forEach(function(b){ b.setAttribute("aria-pressed", b === btn ? "true" : "false"); });
+      segStatus.textContent = "Mode: " + (btn.getAttribute("data-seg") === "block" ? "Block" : "Limit");
+    });
+  });
+
+  /* ---- Settings LED switches (role=switch) ---- */
+  $$(".switch").forEach(function(sw){
+    sw.addEventListener("click", function(){
+      var on = sw.getAttribute("aria-checked") !== "true";
+      sw.setAttribute("aria-checked", on ? "true" : "false");
+      var key = sw.getAttribute("data-setting");
+      var st = document.getElementById("status-" + key);
+      if(!st) return;
+      if(key === "ticktick"){
+        st.textContent = on ? "CONNECTED" : "OFFLINE";
+        st.className = "rstatus " + (on ? "conn" : "off");
+        $("#statusRight").textContent = on ? "TICKTICK CONNECTED" : "TICKTICK OFFLINE";
+      } else {
+        st.textContent = on ? "ON" : "OFF";
+        st.className = "rstatus " + (on ? "on" : "off");
+      }
+      if(key === "strict"){
+        var m = on ? "STRICT" : "STANDBY";
+        var sm=$("#statusMode"); if(sm) sm.textContent=m;
+        var sd=$("#sideMode"); if(sd) sd.textContent=m;
+        var am=$("#acctMode"); if(am) am.textContent = m + " · FROG BLOCK ACTIVE";
+      }
+    });
+  });
+
+  /* ---- Sign out (prototype feedback only) ---- */
+  $("#signOutBtn").addEventListener("click", function(){
+    $("#signOutMsg").textContent = "Prototype: sign-out not executed.";
+  });
+})();
+</script>
+</body>
+</html>

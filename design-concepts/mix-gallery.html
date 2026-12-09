@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FocusLock desktop — V5 × V2 mixes (dark only)</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #ffffff; color: #222222; font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; font-size: 14px; line-height: 1.45; }
+  header { padding: 16px 20px 0 20px; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 4px 0; }
+  .sub { color: #666666; margin: 0 0 14px 0; }
+  .switcher { display: flex; flex-wrap: wrap; gap: 0; border-top: 1px solid #cccccc; border-bottom: 1px solid #cccccc; padding: 0 20px; background: #f5f5f5; }
+  .switcher button { font: inherit; background: none; border: 0; border-bottom: 2px solid transparent; padding: 10px 12px; cursor: pointer; color: #333333; }
+  .switcher button:hover { background: #eeeeee; }
+  .switcher button[aria-selected="true"] { border-bottom-color: #222222; font-weight: 600; background: #ffffff; }
+  .switcher button:focus-visible { outline: 2px solid #005fcc; outline-offset: -2px; }
+  .desc { padding: 12px 20px; border-bottom: 1px solid #dddddd; background: #ffffff; }
+  .desc h2 { font-size: 15px; margin: 0 0 2px 0; font-weight: 600; }
+  .desc p { margin: 0; color: #444444; }
+  .frame-wrap { padding: 0; }
+  iframe { display: block; width: 100%; height: calc(100vh - 190px); min-height: 420px; border: 0; background: #ffffff; }
+  noscript p { padding: 12px 20px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>FocusLock desktop — V5 × V2 mixes (dark only)</h1>
+  <p class="sub">Pick a mix to preview. Use the buttons below or append <code>?v=a</code> to <code>?v=e</code> to the URL.</p>
+</header>
+
+<nav class="switcher" role="tablist" aria-label="V5 x V2 mixes">
+  <button type="button" role="tab" id="tab-a" aria-selected="true" aria-controls="viewer" data-v="a" data-src="mix/mix-a-amber-pro.html" data-title="A Amber Pro">A Amber Pro</button>
+  <button type="button" role="tab" id="tab-b" aria-selected="false" tabindex="-1" aria-controls="viewer" data-v="b" data-src="mix/mix-b-phosphor.html" data-title="B Phosphor">B Phosphor</button>
+  <button type="button" role="tab" id="tab-c" aria-selected="false" tabindex="-1" aria-controls="viewer" data-v="c" data-src="mix/mix-c-blueprint.html" data-title="C Blueprint Steel">C Blueprint Steel</button>
+  <button type="button" role="tab" id="tab-d" aria-selected="false" tabindex="-1" aria-controls="viewer" data-v="d" data-src="mix/mix-d-cockpit.html" data-title="D Cockpit">D Cockpit</button>
+  <button type="button" role="tab" id="tab-e" aria-selected="false" tabindex="-1" aria-controls="viewer" data-v="e" data-src="mix/mix-e-instrument.html" data-title="E Instrument">E Instrument</button>
+</nav>
+
+<section class="desc" aria-live="polite">
+  <h2 id="desc-title">A Amber Pro</h2>
+  <p id="desc-text">Faithful fusion: V5 layout, amber/charcoal terminal skin, Segoe body + mono data. Best for: safest dark port of V5.</p>
+</section>
+
+<div class="frame-wrap">
+  <iframe id="viewer" title="A Amber Pro prototype" src="mix/mix-a-amber-pro.html"></iframe>
+</div>
+<noscript><p>Enable JavaScript to switch prototypes, or open the files directly: mix/mix-a-amber-pro.html, mix/mix-b-phosphor.html, mix/mix-c-blueprint.html, mix/mix-d-cockpit.html, mix/mix-e-instrument.html.</p></noscript>
+
+<script>
+(function () {
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('[data-v]'));
+  var frame = document.getElementById('viewer');
+  var descTitle = document.getElementById('desc-title');
+  var descText = document.getElementById('desc-text');
+  var descriptions = {
+    'a': 'Faithful fusion: V5 layout, amber/charcoal terminal skin, Segoe body + mono data. Best for: safest dark port of V5.',
+    'b': 'Green-phosphor terminal, segmented block bars. Best for: retro console feel, live progress readouts.',
+    'c': 'Slate/cyan data-plate panels, instrument markings. Best for: technical/engineering instrument feel.',
+    'd': 'All-mono max density, extra readouts/key hints. Best for: keyboard-first power users.',
+    'e': 'V2 instrument rail dominates, V5 tables inside, big amber counter. Best for: equipment-like presence.'
+  };
+
+  function select(tab, focus) {
+    tabs.forEach(function (t) {
+      var on = t === tab;
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+      t.tabIndex = on ? 0 : -1;
+    });
+    frame.src = tab.getAttribute('data-src');
+    frame.title = tab.getAttribute('data-title') + ' prototype';
+    descTitle.textContent = tab.getAttribute('data-title');
+    descText.textContent = descriptions[tab.getAttribute('data-v')] || '';
+    try {
+      var url = new URL(window.location.href);
+      url.searchParams.set('v', tab.getAttribute('data-v'));
+      history.replaceState(null, '', url.toString());
+    } catch (e) {}
+    if (focus) tab.focus();
+  }
+
+  tabs.forEach(function (tab, i) {
+    tab.addEventListener('click', function () { select(tab, false); });
+    tab.addEventListener('keydown', function (e) {
+      var idx = null;
+      if (e.key === 'ArrowRight') idx = (i + 1) % tabs.length;
+      else if (e.key === 'ArrowLeft') idx = (i - 1 + tabs.length) % tabs.length;
+      else if (e.key === 'Home') idx = 0;
+      else if (e.key === 'End') idx = tabs.length - 1;
+      if (idx !== null) { e.preventDefault(); select(tabs[idx], true); }
+    });
+  });
+
+  var wanted = null;
+  try { wanted = new URLSearchParams(window.location.search).get('v'); } catch (e) {}
+  if (wanted && /^[a-e]$/.test(wanted)) {
+    var initial = document.querySelector('[data-v="' + wanted + '"]');
+    if (initial) select(initial, false);
+  }
+})();
+</script>
+</body>
+</html>
