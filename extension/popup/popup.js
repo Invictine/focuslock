@@ -5,6 +5,7 @@ const syncHost = process.env.CLERK_SYNC_HOST;
 const M = self.FocusLockMatcher;
 const S = self.FocusLockStore;
 const P = self.FocusLockPolicy;
+const R = self.FocusLockRestricted || null;
 const app = document.getElementById('app');
 let clerk = null;
 let renderedAccountId = null;
@@ -21,6 +22,11 @@ let message = '';
 let messageTimer = null;
 let featureBusy = false;
 let lastRenderedMarkup = '';
+let currentYoutubeChannel = null;
+let ytManualDraft = '';
+let ytManualScope = 'scroll-only';
+let ytCurrentScope = 'scroll-only';
+let ytBusy = false;
 
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>'"]/g, (char) => ({
@@ -66,6 +72,263 @@ function icon(name) {
     settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1a1.7 1.7 0 0 0 1.9.3A1.7 1.7 0 0 0 10 3V2.8h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z"/>',
   };
   return `<svg viewBox="0 0 24 24" aria-hidden="true">${paths[name]}</svg>`;
+}
+
+function isYoutubeUrl(url) {
+  return Boolean(R?.siteForUrl?.(url) === 'youtube');
+}
+
+function youtubeRules() {
+  if (!localState) return [];
+  return R?.normalizeYoutubeChannels
+    ? R.normalizeYoutubeChannels(localState.youtubeChannels)
+    : (Array.isArray(localState.youtubeChannels) ? localState.youtubeChannels : []);
+}
+
+function youtubeRuleLabel(rule) {
+  if (!rule) return '';
+  return rule.displayName || (rule.handle ? '@' + rule.handle : '') || rule.channelId || rule.slug || rule.id || '';
+}
+
+function youtubeScopeLabel(scope) {
+  return scope === 'hard' ? 'Hard' : 'Scroll-only';
+}
+
+async function saveYoutubeChannels(mutator, successMessage) {
+  if (ytBusy) return;
+  if (!R?.normalizeYoutubeChannels) { flash('YouTube channel filtering is unavailable in this build.'); return; }
+  ytBusy = true;
+  render();
+  let feedback = successMessage;
+  try {
+    await S.update((state) => {
+      state.youtubeChannels = R.normalizeYoutubeChannels(state.youtubeChannels);
+      mutator(state.youtubeChannels);
+      state.youtubeChannels = R.normalizeYoutubeChannels(state.youtubeChannels);
+      return state;
+    });
+    localState = await S.load();
+    try { await chrome.runtime.sendMessage({ type: 'youtubeChannelsChanged' }); }
+    catch (_) { await chrome.runtime.sendMessage({ type: 'refresh' }).catch(() => null); }
+  } catch (error) {
+    feedback = error?.message || 'Could not save YouTube channel rules.';
+  }
+  ytBusy = false;
+  message = feedback;
+  render();
+  clearTimeout(messageTimer);
+  messageTimer = setTimeout(() => { message = ''; render(); }, 2800);
+}
+
+async function addYoutubeChannel(candidate, scope) {
+  if (!R?.normalizeYoutubeChannelRule) { flash('YouTube channel filtering is unavailable in this build.'); return; }
+  if (R.findYoutubeChannelRule?.(youtubeRules(), candidate)) {
+    flash('That channel is already in your YouTube filter.');
+    return;
+  }
+  const rule = R.normalizeYoutubeChannelRule({ ...candidate, scope, enabled: true, id: S.uid('ytc') });
+  if (!rule) { flash('Could not read that channel. Paste a @handle, channel URL, or UC… ID.'); return; }
+  await saveYoutubeChannels((rules) => { rules.push(rule); },
+    `YouTube filter: ${youtubeRuleLabel(rule)} (${youtubeScopeLabel(rule.scope)})`);
+}
+
+function scopeSelect(value, ariaLabel, onChange) {
+  const select = document.createElement('select');
+  select.className = 'yt-scope';
+  select.setAttribute('aria-label', ariaLabel);
+  for (const [optionValue, label] of [['scroll-only', 'Scroll-only'], ['hard', 'Hard']]) {
+    const option = document.createElement('option');
+    option.value = optionValue;
+    option.textContent = label;
+    if (optionValue === value) option.selected = true;
+    select.append(option);
+  }
+  select.addEventListener('change', () => onChange(select.value));
+  return select;
+}
+
+// Built with DOM APIs and textContent only: channel names/identities come
+// from the page and pasted input, so they never touch innerHTML.
+function buildYoutubeSection() {
+  const section = document.getElementById('ytChannelsSection');
+  if (!section) return;
+  const rules = youtubeRules();
+  section.replaceChildren();
+
+  const head = document.createElement('div');
+  head.className = 'yt-head';
+  const titleWrap = document.createElement('div');
+  const label = document.createElement('p');
+  label.className = 'label';
+  label.textContent = 'YouTube channels';
+  const heading = document.createElement('h2');
+  heading.id = 'yt-channels-heading';
+  heading.textContent = 'BlockTube filter';
+  titleWrap.append(label, heading);
+  const count = document.createElement('span');
+  count.className = 'yt-count';
+  count.textContent = rules.length ? `${rules.length} blocked` : 'None blocked';
+  head.append(titleWrap, count);
+  section.append(head);
+
+  if (isYoutubeUrl(activeUrl)) {
+    const current = document.createElement('div');
+    current.className = 'yt-current';
+    if (currentYoutubeChannel) {
+      const caption = document.createElement('p');
+      caption.className = 'label';
+      caption.textContent = 'On this page';
+      const name = document.createElement('strong');
+      name.className = 'yt-channel-name';
+      name.textContent = youtubeRuleLabel(currentYoutubeChannel) || 'YouTube channel';
+      const existing = R?.findYoutubeChannelRule?.(rules, currentYoutubeChannel, { enabledOnly: false });
+      const row = document.createElement('div');
+      row.className = 'yt-add-row';
+      row.append(scopeSelect(ytCurrentScope, 'Scope for this channel', (value) => { ytCurrentScope = value; }));
+      const blockButton = document.createElement('button');
+      blockButton.type = 'button';
+      blockButton.id = 'ytBlockCurrent';
+      blockButton.className = 'primary';
+      blockButton.textContent = 'Block this channel';
+      blockButton.disabled = ytBusy || Boolean(existing);
+      blockButton.addEventListener('click', () => {
+        void addYoutubeChannel({ ...currentYoutubeChannel }, ytCurrentScope);
+      });
+      row.append(blockButton);
+      current.append(caption, name, row);
+      if (existing) {
+        const hint = document.createElement('p');
+        hint.className = 'yt-hint';
+        hint.textContent = `Already in your filter (${youtubeScopeLabel(existing.scope)}${existing.enabled ? '' : ', disabled'}).`;
+        current.append(hint);
+      }
+    } else {
+      const hint = document.createElement('p');
+      hint.className = 'yt-hint';
+      hint.textContent = 'No channel detected on this page. Open a watch or channel page, or paste a channel below.';
+      current.append(hint);
+    }
+    section.append(current);
+  }
+
+  const manualLabel = document.createElement('p');
+  manualLabel.className = 'label yt-manual-label';
+  manualLabel.textContent = 'Add a channel';
+  const manualRow = document.createElement('div');
+  manualRow.className = 'yt-add-row';
+  const input = document.createElement('input');
+  input.id = 'ytChannelInput';
+  input.type = 'text';
+  input.placeholder = '@handle, channel URL, or UC… ID';
+  input.setAttribute('aria-label', 'YouTube channel handle, URL, or channel ID');
+  input.value = ytManualDraft;
+  input.disabled = ytBusy;
+  input.addEventListener('input', () => { ytManualDraft = input.value; });
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      ytManualDraft = input.value;
+      void submitManualYoutubeChannel();
+    }
+  });
+  const addButton = document.createElement('button');
+  addButton.type = 'button';
+  addButton.id = 'ytManualAdd';
+  addButton.className = 'secondary';
+  addButton.textContent = 'Add';
+  addButton.disabled = ytBusy;
+  addButton.addEventListener('click', () => {
+    ytManualDraft = input.value;
+    void submitManualYoutubeChannel();
+  });
+  manualRow.append(
+    input,
+    scopeSelect(ytManualScope, 'Scope for the added channel', (value) => { ytManualScope = value; }),
+    addButton,
+  );
+  const manualHint = document.createElement('p');
+  manualHint.className = 'yt-hint';
+  manualHint.textContent = 'Scroll-only hides a channel in feeds, Shorts and Up Next only — search, channel pages and direct watches still work. Hard hides it everywhere.';
+  section.append(manualLabel, manualRow, manualHint);
+
+  if (!rules.length) {
+    const empty = document.createElement('p');
+    empty.className = 'yt-hint';
+    empty.textContent = 'No channels blocked yet.';
+    section.append(empty);
+    return;
+  }
+
+  const list = document.createElement('ul');
+  list.className = 'yt-list';
+  for (const rule of rules) {
+    const item = document.createElement('li');
+    item.className = 'yt-row' + (rule.enabled ? '' : ' disabled');
+
+    const main = document.createElement('div');
+    main.className = 'yt-row-main';
+    const textWrap = document.createElement('div');
+    textWrap.className = 'yt-row-text';
+    const name = document.createElement('strong');
+    name.textContent = youtubeRuleLabel(rule);
+    const subText = [rule.channelId, rule.handle ? '@' + rule.handle : '', rule.slug].filter(Boolean).join(' · ');
+    textWrap.append(name);
+    if (subText && subText !== youtubeRuleLabel(rule)) {
+      const sub = document.createElement('span');
+      sub.className = 'yt-row-sub';
+      sub.textContent = subText;
+      textWrap.append(sub);
+    }
+    const badge = document.createElement('span');
+    badge.className = 'yt-badge ' + (rule.scope === 'hard' ? 'yt-badge-hard' : 'yt-badge-scroll');
+    badge.textContent = youtubeScopeLabel(rule.scope);
+    main.append(textWrap, badge);
+
+    const controls = document.createElement('div');
+    controls.className = 'yt-row-controls';
+    controls.append(scopeSelect(rule.scope, `Scope for ${youtubeRuleLabel(rule)}`, (value) => {
+      void saveYoutubeChannels((current) => {
+        const target = current.find((entry) => entry.id === rule.id);
+        if (target) target.scope = value;
+      }, `YouTube filter updated: ${youtubeRuleLabel(rule)} (${youtubeScopeLabel(value)})`);
+    }));
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'secondary';
+    toggle.textContent = rule.enabled ? 'Disable' : 'Enable';
+    toggle.disabled = ytBusy;
+    toggle.addEventListener('click', () => {
+      void saveYoutubeChannels((current) => {
+        const target = current.find((entry) => entry.id === rule.id);
+        if (target) target.enabled = !target.enabled;
+      }, `YouTube filter updated: ${youtubeRuleLabel(rule)}`);
+    });
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'secondary';
+    remove.textContent = 'Remove';
+    remove.disabled = ytBusy;
+    remove.addEventListener('click', () => {
+      void saveYoutubeChannels((current) => {
+        const kept = current.filter((entry) => entry.id !== rule.id);
+        current.length = 0;
+        current.push(...kept);
+      }, `Removed ${youtubeRuleLabel(rule)} from your YouTube filter.`);
+    });
+    controls.append(toggle, remove);
+    item.append(main, controls);
+    list.append(item);
+  }
+  section.append(list);
+}
+
+async function submitManualYoutubeChannel() {
+  const text = ytManualDraft.trim();
+  if (!text) { flash('Paste a @handle, channel URL, or UC… channel ID.'); return; }
+  const identity = R?.youtubeChannelIdentityOf?.(text) || null;
+  if (!identity) { flash('Paste a @handle, channel URL, or UC… channel ID.'); return; }
+  ytManualDraft = '';
+  await addYoutubeChannel(identity, ytManualScope);
 }
 
 function render() {
@@ -130,6 +393,8 @@ function render() {
       ${strictActive ? '<p class="strict-status" role="status">Strict Mode is active. You can add boundaries; existing ones cannot be weakened.</p>' : ''}
     </section>
 
+    ${(isYoutubeUrl(activeUrl) || youtubeRules().length) ? '<section class="yt-channels" id="ytChannelsSection" aria-labelledby="yt-channels-heading"></section>' : ''}
+
     ${showFrog ? `<section class="frog-card" aria-labelledby="frog-heading">
       <div class="frog-head"><div><p class="label">Eat the Frog · Chrome</p><h2 id="frog-heading">${escapeHtml(frog.frog?.title || 'Choose today’s task')}</h2></div><span class="state ${frog.locked ? 'idle' : 'ok'}">${frog.disabledByDailyFocus ? 'Paused' : frog.locked ? 'Active' : 'Complete'}</span></div>
       <p class="frog-copy">${frog.disabledByDailyFocus ? `Paused after ${formatDuration(frog.dailyFocusSeconds)} of focus today. Your task stays saved.` : frog.frog ? `${formatDuration(frog.trackedSeconds)} of ${formatDuration(frog.requiredSeconds)} focused${frog.tickedOff ? ' · task marked done' : ' · mark done when finished'}` : 'Choose the task you need to finish before opening boundary websites.'}</p>
@@ -152,6 +417,7 @@ function render() {
   app.innerHTML = markup;
 
   bindEvents(signedIn);
+  buildYoutubeSection();
   if (frogInput) {
     const nextInput = document.getElementById('frogTitleInput');
     nextInput?.focus();
@@ -274,6 +540,22 @@ async function init() {
   // popup useful without exposing the extension id as a fake domain.
   domain = /^https?:\/\//i.test(activeUrl) ? M.domainOf(activeUrl) : '';
   localState = await S.load();
+  if (isYoutubeUrl(activeUrl)) {
+    const fromUrl = R?.parseYoutubeChannelIdentity?.(activeUrl) || null;
+    currentYoutubeChannel = fromUrl;
+    // The channel name/avatar may render after the popup opens on a watch
+    // page, so retry the content-script probe once before giving up.
+    for (let attempt = 0; attempt < 2 && !currentYoutubeChannel; attempt += 1) {
+      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 450));
+      try {
+        if (activeTab?.id == null || !chrome.tabs.sendMessage) break;
+        const response = await chrome.tabs.sendMessage(activeTab.id, { type: 'getCurrentYoutubeChannel' });
+        const fromPage = R?.youtubeChannelIdentityOf?.(response?.channel) || response?.channel || null;
+        currentYoutubeChannel = R?.youtubeChannelIdentityOf?.({ ...(fromUrl || {}), ...(fromPage || {}) })
+          || fromUrl || fromPage || null;
+      } catch (_) { /* content script not running yet — URL identity still applies */ }
+    }
+  }
   featureStatus = await chrome.runtime.sendMessage({ type: 'featureStatus' }).catch(() => null);
   let authTimeout;
   try {

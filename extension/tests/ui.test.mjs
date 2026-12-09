@@ -33,7 +33,7 @@ await context.addInitScript(() => {
         if (message.type === 'frogTick') { window.__frog.tickedOff = message.tickedOff; window.__frog.locked = !(window.__frog.tickedOff && window.__frog.trackedSeconds >= window.__frog.requiredSeconds); }
         return { ok: true,
         summary: { totalTrackedSeconds: 900 }, devices: [{ platform: 'browser', name: 'Chrome', trackingStatus: 'active', lastSeen: Date.now() }, { platform: 'android', name: 'Android', trackingStatus: 'active', lastSeen: Date.now() }], lastSyncAt: Date.now() }; } },
-    tabs: { query: async () => [{ url: 'https://example.com/path' }], create: async options => { window.__tabs.push(options.url); return { id: 2 }; }, update: async options => { window.__tabs.push(options.url); }, getCurrent: async () => ({ id: 1 }), remove: async () => {} },
+    tabs: { query: async () => location.search.includes('yt-fixture') ? [{ id: 7, url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' }] : [{ url: 'https://example.com/path' }], sendMessage: async () => ({ ok: true, channel: { handle: 'currentchan', displayName: 'Current Chan' } }), create: async options => { window.__tabs.push(options.url); return { id: 2 }; }, update: async options => { window.__tabs.push(options.url); }, getCurrent: async () => ({ id: 1 }), remove: async () => {} },
     storage: { local: { get: async key => ({ [key]: JSON.parse(localStorage.getItem(key) || 'null') }), set: async values => Object.entries(values).forEach(([key, value]) => localStorage.setItem(key, JSON.stringify(value))) } },
   };
 });
@@ -67,6 +67,26 @@ await account.waitForFunction(() => window.__messages.filter(message => message.
 await account.locator('#accountSignOut').click();
 await account.waitForFunction(() => document.getElementById('accountSignIn').hidden === false && document.getElementById('accountSync').hidden === true);
 assert.ok((await account.evaluate(() => window.__messages)).some(message => message.type === 'cloudSignOut'), 'Sign-out clears the background sync session');
+// BlockTube popup section on a YouTube tab: detected-current-channel block,
+// manual handle add, disable, and remove — all through the real store save.
+const ytPopup = await context.newPage();
+ytPopup.on('pageerror', error => errors.push(error.message));
+await ytPopup.goto('http://focuslock.test/extension/popup/popup.html?yt-fixture');
+await ytPopup.locator('#ytBlockCurrent').waitFor({ state: 'visible' });
+assert.match(await ytPopup.locator('#ytChannelsSection').textContent(), /Current Chan/, 'Current YouTube channel is detected in the popup');
+await ytPopup.locator('#ytBlockCurrent').click();
+await ytPopup.waitForFunction(() => document.querySelectorAll('#ytChannelsSection .yt-row').length === 1);
+assert.match(await ytPopup.locator('#ytChannelsSection .yt-row').first().textContent(), /Current Chan/);
+assert.match(await ytPopup.locator('#ytChannelsSection .yt-badge').first().textContent(), /Scroll-only/);
+await ytPopup.locator('#ytChannelInput').fill('@BlockedChan');
+await ytPopup.locator('#ytManualAdd').click();
+await ytPopup.waitForFunction(() => document.querySelectorAll('#ytChannelsSection .yt-row').length === 2);
+assert.match(await ytPopup.locator('#ytChannelsSection .yt-row').nth(1).textContent(), /@blockedchan/);
+await ytPopup.locator('#ytChannelsSection .yt-row').first().getByRole('button', { name: 'Disable' }).click();
+await ytPopup.waitForFunction(() => document.querySelector('#ytChannelsSection .yt-row')?.textContent.includes('Enable'));
+await ytPopup.locator('#ytChannelsSection .yt-row').nth(1).getByRole('button', { name: 'Remove' }).click();
+await ytPopup.waitForFunction(() => document.querySelectorAll('#ytChannelsSection .yt-row').length === 1);
+await ytPopup.close();
 const frogPopup = await context.newPage();
 frogPopup.on('pageerror', error => errors.push(error.message));
 await frogPopup.goto('http://focuslock.test/extension/popup/popup.html?frog-fixture');

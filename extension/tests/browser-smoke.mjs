@@ -56,7 +56,13 @@ try {
     await website.goto(site).catch(error => { if (!/ERR_ABORTED|interrupted/.test(error.message)) throw error; });
     await website.bringToFront();
     try { await website.waitForURL(`chrome-extension://${id}/blocked/blocked.html**`, { timeout: 3000, waitUntil: 'commit' }); blocked = true; break; }
-    catch (error) { if (attempt === 5) throw error; }
+    catch (error) {
+      // The redirect can abort/detach the just-loaded frame before
+      // waitForURL registers (ERR_ABORTED); poll the URL briefly before retrying.
+      await website.waitForTimeout(1000).catch(() => {});
+      if ((website.url() || '').includes('/blocked/blocked.html')) { blocked = true; break; }
+      if (attempt === 5) throw error;
+    }
   }
   assert.equal(blocked, true, 'Packaged worker eventually redirects the HTTP navigation');
   await website.locator('#blockedUrl').waitFor();
@@ -254,7 +260,7 @@ try {
             </div>
             <div id="columns">
               <div id="primary">
-                <ytd-watch-metadata><h1>Rust async tutorial</h1></ytd-watch-metadata>
+                <ytd-watch-metadata><h1>Rust async tutorial</h1><div id="owner"><ytd-channel-name><a href="/@blockedchan">BlockedChan</a></ytd-channel-name></div></ytd-watch-metadata>
                 <div id="comments"><div id="contents"><div>Comment</div></div></div>
               </div>
               <div id="secondary"><div id="related"><div id="items"><div>Up next</div></div></div></div>
@@ -283,7 +289,8 @@ try {
           <div id="masthead"><form action="/results"><input name="search_query" value="rust async"></form></div>
           <ytd-search><div id="contents">
             <ytd-video-renderer><a id="video-title" href="/shorts/dQw4w9WgXcQ">Rust Async Short</a></ytd-video-renderer>
-            <yt-lockup-view-model id="video-lockup"><a href="/watch?v=abcdefghijk"><h3>Modern Lockup Video</h3></a></yt-lockup-view-model>
+            <yt-lockup-view-model id="video-lockup"><a href="/watch?v=abcdefghijk"><h3>Modern Lockup Video</h3></a><ytd-channel-name><a href="/@scrollchan">ScrollChan</a></ytd-channel-name></yt-lockup-view-model>
+            <yt-lockup-view-model id="blocked-lockup"><a href="/watch?v=abcdefghijk"><h3>Blocked Channel Video</h3></a><ytd-channel-name><a href="/@blockedchan">BlockedChan</a></ytd-channel-name></yt-lockup-view-model>
             <yt-lockup-view-model id="playlist-lockup"><a href="/playlist?list=PL123"><h3>Mix Playlist</h3></a></yt-lockup-view-model>
             <ytd-shelf-renderer><div>People also watched</div></ytd-shelf-renderer>
           </div></ytd-search>
@@ -295,7 +302,7 @@ try {
       contentType: 'text/html',
       body: `<!doctype html><html><head><title>YouTube</title></head><body>
         <div id="masthead"><form action="/results"><input name="search_query"></form></div>
-        <ytd-browse page-subtype="home"><ytd-rich-grid-renderer><div id="contents"><div id="home-card">Feed item</div></div></ytd-rich-grid-renderer></ytd-browse>
+        <ytd-browse page-subtype="home"><ytd-rich-grid-renderer><div id="contents"><ytd-rich-item-renderer id="blocked-card"><a href="/watch?v=abcdefghijk">Blocked video</a><ytd-channel-name><a href="/@blockedchan">BlockedChan</a></ytd-channel-name></ytd-rich-item-renderer><ytd-rich-item-renderer id="scroll-card"><a href="/watch?v=abcdefghijk">Scroll video</a><ytd-channel-name><a href="/@scrollchan">ScrollChan</a></ytd-channel-name></ytd-rich-item-renderer><ytd-rich-item-renderer id="good-card"><a href="/watch?v=abcdefghijk">Good video</a><ytd-channel-name><a href="/@goodchan">GoodChan</a></ytd-channel-name></ytd-rich-item-renderer></div></ytd-rich-grid-renderer></ytd-browse>
       </body></html>`,
     });
   });
@@ -427,6 +434,40 @@ try {
   await ytPage.reload();
   await ytPage.waitForFunction(() => !document.documentElement.hasAttribute('data-focuslock-restricted'));
   assert.equal(await ytPage.locator('#secondary').isVisible(), true, 'Sidebar returns when earned balance unlocks YouTube');
+
+  // BlockTube filter-only: positive balance means YouTube is NOT restricted,
+  // but channel rules still hide blocked cards and hard watch playback.
+  await worker.evaluate(async () => {
+    await FocusLockStore.update(state => {
+      state.youtubeChannels = [
+        { id: 'ytc_blockedchan', handle: 'blockedchan', scope: 'hard', enabled: true },
+        { id: 'ytc_scrollchan', handle: 'scrollchan', scope: 'scroll-only', enabled: true },
+      ];
+      return state;
+    });
+    mem.state = await FocusLockStore.load();
+  });
+  await account.evaluate(() => chrome.runtime.sendMessage({ type: 'youtubeChannelsChanged' }));
+  await ytPage.goto('https://www.youtube.com/');
+  await ytPage.waitForFunction(() => document.documentElement.getAttribute('data-focuslock-yt-filter') === 'on');
+  await ytPage.waitForFunction(() => document.querySelectorAll('#blocked-card, #scroll-card').length === 0);
+  assert.equal(await ytPage.locator('html').getAttribute('data-focuslock-restricted'), null,
+    'Filter-only mode does not masquerade as restricted mode');
+  assert.equal(await ytPage.locator('#good-card').isVisible(), true, 'Unblocked channel card stays visible in filter-only mode');
+  assert.equal(await ytPage.locator('ytd-browse').count(), 1, 'Filter-only mode leaves the browse surface in place');
+
+  // Hard rules hide even in search; scroll-only rules intentionally allow it.
+  await ytPage.goto('https://www.youtube.com/results?search_query=channels');
+  await ytPage.waitForFunction(() => document.documentElement.getAttribute('data-focuslock-route') === 'search');
+  await ytPage.waitForFunction(() => !document.querySelector('#blocked-lockup'));
+  assert.equal(await ytPage.locator('#video-lockup').isVisible(), true, 'Scroll-only channel remains visible in search');
+
+  // Hard rules block direct watch playback of their own channel.
+  await ytPage.goto('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+  await ytPage.waitForFunction(() => document.documentElement.getAttribute('data-focuslock-yt-filter') === 'on');
+  await ytPage.waitForFunction(() => document.querySelectorAll('#movie_player').length === 0);
+  assert.equal(await ytPage.locator('#movie_player').count(), 0, 'Hard channel rule removes the watch player');
+  checks.push('BlockTube filter-only mode hides hard/scroll channel cards, keeps scroll-only search results, and blocks hard watch playback without restricting YouTube');
 
   // Restore zero balance and test X restricted mode + Permalock boundary separation.
   await worker.evaluate(async () => {

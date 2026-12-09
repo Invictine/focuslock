@@ -73,6 +73,45 @@
     dev_distraction: ['*.github.com', '# keep code but block social corners', 'reddit.com/r/programming*']
   };
 
+  // Fallback sanitizer used when restricted.js is not loaded in this context
+  // (the full implementation lives in FocusLockRestricted).
+  function normalizeYoutubeChannelsFallback(value) {
+    if (!Array.isArray(value)) return [];
+    const out = [];
+    const seen = new Set();
+    for (const item of value.slice(0, 500)) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const handle = typeof item.handle === 'string'
+        ? item.handle.trim().replace(/^@/, '').toLowerCase() : '';
+      const channelId = typeof item.channelId === 'string'
+        && /^UC[A-Za-z0-9_-]{22}$/.test(item.channelId.trim()) ? item.channelId.trim() : '';
+      const slug = typeof item.slug === 'string'
+        ? item.slug.trim().replace(/^\/+/, '').split('/')[0].toLowerCase() : '';
+      const displayName = typeof item.displayName === 'string'
+        ? item.displayName.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+      if (!handle && !channelId && !slug && !displayName) continue;
+      const key = channelId || handle || slug || displayName.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        id: typeof item.id === 'string' && item.id.trim()
+          ? item.id.trim().slice(0, 128) : `ytc_${(channelId || handle || slug || 'channel')}`,
+        ...(handle && /^[A-Za-z0-9._-]{1,100}$/.test(handle) ? { handle } : {}),
+        ...(channelId ? { channelId } : {}),
+        ...(slug && !/[\s@?#\\]/.test(slug) ? { slug } : {}),
+        ...(displayName ? { displayName } : {}),
+        scope: item.scope === 'hard' ? 'hard' : 'scroll-only',
+        enabled: item.enabled !== false,
+      });
+    }
+    return out.filter((rule) => rule.handle || rule.channelId || rule.slug || rule.displayName);
+  }
+
+  function normalizeYoutubeChannels(value) {
+    return root.FocusLockRestricted?.normalizeYoutubeChannels?.(value)
+      || normalizeYoutubeChannelsFallback(value);
+  }
+
   const PERMANENT_SITES_LIMIT = 1000;
   // Permalock: device-local, append-only domains. Normalized lowercase, no
   // www., no duplicates. Nothing except an explicit append may change this list.
@@ -116,6 +155,7 @@
       nuclear: { active: false, until: 0, allow: ['docs.google.com', 'mail.google.com'] },
       snoozes: {},           // domain -> timestamp allowed until
       permanentSites: [],     // Permalock domains — never removed by any UI, import, reset, or sync
+      youtubeChannels: [],    // BlockTube rules: {id, handle?, channelId?, slug?, displayName?, scope:'hard'|'scroll-only', enabled}
       stats: {},              // 'YYYY-MM-DD' -> { domain: seconds }
       blockedLog: [],         // { ts, url, domain, listId, listName }
       blockedTotal: 0,
@@ -208,6 +248,7 @@
           limits: Array.isArray(s.cloudPolicy.limits) ? s.cloudPolicy.limits : [],
           schedules: Array.isArray(s.cloudPolicy.schedules) ? s.cloudPolicy.schedules : [] } : null,
       permanentSites: normalizePermanentSites(s.permanentSites),
+      youtubeChannels: normalizeYoutubeChannels(s.youtubeChannels),
       nuclear: { ...d.nuclear, active: nuclear.active === true, until: Math.max(0, finite(nuclear.until)), allow: strings(nuclear.allow) },
       blockedLog: Array.isArray(s.blockedLog) ? s.blockedLog.filter(x => x && typeof x === 'object' && typeof x.url === 'string').slice(0, 500) : [],
       blockedTotal: Math.max(0, finite(s.blockedTotal)),
@@ -329,6 +370,7 @@
 
   root.FocusLockStore = {
     KEY, uid, todayKey, PRESETS, defaultState, load, save, update, normalizePermanentSites,
+    normalizeYoutubeChannels,
     sha256hex, setPassword, verifyPassword
   };
 })(typeof self !== 'undefined' ? self : globalThis);

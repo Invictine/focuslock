@@ -84,6 +84,15 @@ html[data-focuslock-restricted="youtube"] [data-focuslock-hidden="1"] {
   display: none !important;
 }
 
+/* BlockTube filter-only mode: YouTube is not restricted, so only cards the
+   DOM pass has matched to a blocked channel are hidden (before removal). */
+html[data-focuslock-yt-filter="on"] :is(
+  [data-focuslock-yt-channel-hidden="1"],
+  [data-focuslock-removed="1"]
+) {
+  display: none !important;
+}
+
 html[data-focuslock-restricted="youtube"][data-focuslock-route="watch"] ytd-watch-flexy #columns {
   justify-content: center !important;
 }

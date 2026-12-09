@@ -35,6 +35,18 @@ The stable development ID is `fkkpmoiageeieaoplphafmhjkkdadcnf`. Clerk must allo
 - Only the focused active tab contributes usage; idle time pauses accumulation. A session-storage cursor survives background worker restarts. Usage is kept by local date for up to 60 days and saved on the one-minute maintenance interval and navigation/focus transitions.
 - Chrome subscribes to the authenticated Convex enforcement query over a WebSocket. Strict Mode edit-lock state, shared websites, schedules, groups, credit balance, and relevant daily usage changes apply directly when Convex pushes them; Strict Mode state does not change website access verdicts. No minute policy polling is required. Chrome 116+ supports WebSocket activity in extension workers. The subscription refreshes tokens, reconnects automatically, and is recreated when a worker wakes. Ordinary usage upload and device heartbeat remain on a four-hour cadence; **Sync now** forces an immediate upload. Offline clients enforce their latest saved snapshot. Cross-device caps remain best-effort because other devices must upload their usage before it can be shared.
 
+## YouTube channel blocking (BlockTube-style)
+
+The popup's **YouTube channels** section (shown on youtube.com tabs, and whenever rules exist) filters videos by channel without blocking youtube.com itself. Rules are stored locally in `youtubeChannels` and also ride the per-account snapshot used when switching accounts in this browser; there is no Convex/Android/Desktop sync for them yet.
+
+- Add a channel by opening a watch or channel page and choosing **Block this channel**, or by pasting an `@handle`, a channel URL (`/@handle`, `/channel/UC…`, `/c/…`, `/user/…`), or a bare `UC…` channel ID. Rules match by channel ID first, then handle, then slug, then display name.
+- **Scroll-only** hides the channel only on passive surfaces: home/subscription/trending feeds, Shorts feed and shelves, and watch-page Up Next/related/endscreen. Search results, direct channel-page visits, and the video you intentionally opened stay visible.
+- **Hard** hides the channel everywhere it appears — feeds, search, channel pages, related videos, and Shorts — and blocks playback when you open one of its videos directly.
+- The filter works whether or not youtube.com is blocked by your lists. When restricted browsing is active it layers on top (hard rules also hide search results there) without changing restricted-mode behavior.
+- Rules can be disabled, re-scoped, or removed from the same popup section.
+
+Limitations: browser-only (the YouTube app and embeds are unaffected); matching depends on channel links/names YouTube renders in the page, so a handle-only rule cannot recognize a card that only exposes a channel ID (and vice versa); display-name-only matches are a fragile fallback. Editing these rules from the desktop/Android apps is not available yet.
+
 ## Safeguards
 
 Content scripts may ask only for a verdict on their own document. Account operations and state-changing messages require a page from this extension. Local storage access is restricted to trusted extension contexts. Imported malformed collections are normalized before enforcement.

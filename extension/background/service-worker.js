@@ -37,6 +37,15 @@ function restrictedSiteForVerdict(url, v, state) {
   return Restricted.eligibleBlock(url, v, state) || '';
 }
 
+// BlockTube-style channel filter rides every verdict (even when the site is
+// not blocked) so YouTube pages can hide blocked channels independently of
+// restricted mode. Rules are normalized here so a stale in-memory state
+// object can never push malformed rules into content scripts.
+function youtubeFilterForState(state) {
+  const rules = Restricted?.normalizeYoutubeChannels?.(state?.youtubeChannels) || [];
+  return { rules, revision: Restricted?.youtubeFilterRevision?.(rules) || 'ytc-0-0' };
+}
+
 function notifyRestrictedTabs() {
   if (!chrome.tabs?.query || !Restricted) return;
   void chrome.tabs.query({}).then(tabs => {
@@ -1254,6 +1263,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         aiTracking,
         aiRevision,
         aiError,
+        youtubeFilter: youtubeFilterForState(effectiveState),
         watch: watchesSharedTarget(msg.url, effectiveState),
       });
     } else if (msg.type === 'todayStats') {
@@ -1274,6 +1284,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       await Store.save(state); mem.state = state;
       await recheckWebsites();
       sendResponse(result);
+    } else if (msg.type === 'youtubeChannelsChanged') {
+      // Popup edits are persisted directly through the store; reload the
+      // worker copy and push the new filter to every open YouTube tab.
+      mem.state = await Store.load();
+      notifyRestrictedTabs();
+      sendResponse({ ok: true, youtubeFilter: youtubeFilterForState(mem.state) });
     } else if (msg.type === 'permanentSiteAdded') {
       await syncCloud('edit');
       sendResponse({ ok: true });

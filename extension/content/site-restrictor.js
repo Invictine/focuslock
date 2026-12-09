@@ -11,6 +11,9 @@
     active: false,
     applying: false,
     site: '',
+    restrictedMode: false,
+    filterOnly: false,
+    youtubeFilter: { rules: [], revision: '' },
     aiTracking: false,
     aiRevision: '',
     aiError: '',
@@ -304,6 +307,202 @@
     }
   }
 
+  /* ---- BlockTube-style YouTube channel filtering ---- */
+  const YT_CHANNEL_CARD_SELECTOR = [
+    'ytd-rich-item-renderer',
+    'ytm-rich-item-renderer',
+    'ytd-video-renderer',
+    'ytd-grid-video-renderer',
+    'ytm-video-with-context-renderer',
+    'yt-lockup-view-model',
+    'shorts-lockup-view-model',
+    'ytd-shorts-lockup-view-model',
+    'ytm-shorts-lockup-view-model',
+    'ytd-reel-item-renderer',
+    'ytm-reel-item-renderer',
+    'ytd-reel-video-renderer',
+    'ytd-compact-video-renderer',
+    'ytm-compact-video-renderer',
+    'ytd-compact-autoplay-renderer',
+    'ytd-channel-renderer',
+    'ytm-channel-renderer',
+    'ytd-playlist-panel-video-renderer',
+  ].join(', ');
+
+  function cleanChannelText(value) {
+    return String(value || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  }
+
+  function mergeChannelIdentity(target, source) {
+    if (!source) return target;
+    if (source.channelId && !target.channelId) target.channelId = source.channelId;
+    if (source.handle && !target.handle) target.handle = source.handle;
+    if (source.slug && !target.slug) target.slug = source.slug;
+    if (source.displayName && !target.displayName) target.displayName = source.displayName;
+    return target;
+  }
+
+  function hasChannelIdentity(identity) {
+    return Boolean(identity && (identity.handle || identity.channelId || identity.slug || identity.displayName));
+  }
+
+  function extractYoutubeChannelCandidate(containerEl) {
+    if (!containerEl || !Restricted?.parseYoutubeChannelIdentity) return null;
+    const identity = {};
+    let anchors = [];
+    try { anchors = [...containerEl.querySelectorAll('a[href]')]; } catch (_) { return null; }
+    for (const a of anchors) {
+      const href = a.getAttribute('href') || '';
+      if (!href.includes('/@') && !href.includes('/channel/') && !href.includes('/c/') && !href.includes('/user/')) continue;
+      const parsed = Restricted.parseYoutubeChannelIdentity(href, location.origin);
+      if (!parsed) continue;
+      mergeChannelIdentity(identity, parsed);
+      if (identity.channelId && identity.handle) break;
+    }
+    for (const sel of ['#channel-name a', 'ytd-channel-name a', '#channel-name', 'ytd-channel-name', '.yt-name a', '.yt-name']) {
+      let el = null;
+      try { el = containerEl.querySelector(sel); } catch (_) { el = null; }
+      const text = cleanChannelText(el?.textContent);
+      if (text) {
+        identity.displayName = text;
+        if (text.startsWith('@')) {
+          const parsed = Restricted.parseYoutubeChannelIdentity(text, location.origin);
+          if (parsed) mergeChannelIdentity(identity, parsed);
+        }
+        break;
+      }
+    }
+    return hasChannelIdentity(identity) ? identity : null;
+  }
+
+  function extractCurrentYoutubeChannel() {
+    if (!Restricted) return null;
+    const route = currentRoute();
+    const identity = {};
+    if (route.kind === 'channel') {
+      mergeChannelIdentity(identity, {
+        handle: route.handle, channelId: route.channelId, slug: route.slug,
+      });
+    }
+    const canonical = document.querySelector('link[rel="canonical"]')?.getAttribute('href') || '';
+    if (canonical) {
+      mergeChannelIdentity(identity, Restricted.parseYoutubeChannelIdentity(canonical, location.origin));
+    }
+    const scopes = route.kind === 'watch'
+      ? ['ytd-watch-metadata ytd-channel-name', 'ytd-watch-metadata #channel-name', '#owner', 'ytd-channel-name']
+      : route.kind === 'channel'
+        ? ['ytd-c4-tabbed-header-renderer', 'ytd-channel-header-renderer', '#channel-header', '#page-header']
+        : route.kind === 'shorts-video'
+          ? ['ytd-reel-player-overlay-renderer', '#channel-name', 'ytd-shorts #channel-name']
+          : [];
+    for (const sel of scopes) {
+      let el = null;
+      try { el = document.querySelector(sel); } catch (_) { el = null; }
+      if (!el) continue;
+      mergeChannelIdentity(identity, extractYoutubeChannelCandidate(el));
+      if (identity.displayName && (identity.handle || identity.channelId || identity.slug)) break;
+    }
+    if (!hasChannelIdentity(identity) && (route.kind === 'watch' || route.kind === 'shorts-video')) {
+      for (const a of document.querySelectorAll('ytd-channel-name a[href], #owner a[href], a#avatar-link[href]')) {
+        const parsed = Restricted.parseYoutubeChannelIdentity(a.getAttribute('href') || '', location.origin);
+        if (!parsed) continue;
+        mergeChannelIdentity(identity, parsed);
+        mergeChannelIdentity(identity, { displayName: cleanChannelText(a.textContent) || undefined });
+        break;
+      }
+    }
+    return hasChannelIdentity(identity) ? identity : null;
+  }
+
+  function enabledYoutubeFilterRules() {
+    if (!Restricted?.normalizeYoutubeChannels) return [];
+    return Restricted.normalizeYoutubeChannels(state.youtubeFilter?.rules).filter((rule) => rule.enabled);
+  }
+
+  function findHidingYoutubeRule(rules, candidate, routeKind, surface) {
+    if (!candidate || !Restricted?.matchesYoutubeChannel) return null;
+    for (const rule of rules) {
+      if (Restricted.matchesYoutubeChannel(rule, candidate)
+          && Restricted.shouldHideChannel(rule, routeKind, surface)) {
+        return rule;
+      }
+    }
+    return null;
+  }
+
+  function youtubeCardWrapper(card) {
+    return card.closest?.('ytd-rich-item-renderer, ytm-rich-item-renderer') || card;
+  }
+
+  function youtubeCardSurface(card, route) {
+    if (route.kind === 'search') return 'search';
+    if (route.kind === 'channel') return 'channel';
+    if (route.kind === 'shorts-video') return 'shorts-feed';
+    if (route.kind === 'watch') return 'watch-related';
+    try {
+      if (card.closest('ytd-reel-shelf-renderer, ytm-reel-shelf-renderer, grid-shelf-view-model, ytd-rich-shelf-renderer, ytd-shorts, ytm-shorts-lockup-view-model, shorts-lockup-view-model, ytd-shorts-lockup-view-model')) {
+        return 'shorts-shelf';
+      }
+    } catch (_) { /* fall through to home */ }
+    return 'home';
+  }
+
+  function applyYoutubeChannelCards(route, rules) {
+    if (!rules?.length) return 0;
+    let cards;
+    try { cards = document.querySelectorAll(YT_CHANNEL_CARD_SELECTOR); } catch (_) { return 0; }
+    let hidden = 0;
+    for (const card of cards) {
+      if (!card.isConnected) continue;
+      const surface = youtubeCardSurface(card, route);
+      const candidate = extractYoutubeChannelCandidate(card);
+      const rule = findHidingYoutubeRule(rules, candidate, route.kind, surface);
+      if (!rule) continue;
+      const wrapper = youtubeCardWrapper(card);
+      if (!wrapper?.isConnected) continue;
+      try { wrapper.setAttribute('data-focuslock-yt-channel-hidden', '1'); } catch (_) { /* ignore */ }
+      if (removeDomElement(wrapper)) hidden += 1;
+    }
+    return hidden;
+  }
+
+  function removeBlockedShortsPlayer() {
+    stopMedia();
+    removeMatching('ytd-shorts, #shorts-player, ytd-reel-video-renderer, ytm-shorts-lockup-view-model');
+  }
+
+  // Filter-only mode: YouTube is not otherwise restricted, so nothing here
+  // may remove guides/chips/feeds wholesale — only cards/current playback
+  // belonging to blocked channels.
+  function applyYoutubeChannelPass(route) {
+    const rules = enabledYoutubeFilterRules();
+    if (!rules.length) return;
+
+    if (route.kind === 'watch' || route.kind === 'shorts-video') {
+      const current = extractCurrentYoutubeChannel();
+      const surface = route.kind === 'shorts-video' ? 'shorts-feed' : 'watch-current';
+      const rule = findHidingYoutubeRule(rules, current, route.kind, surface);
+      if (rule) {
+        if (route.kind === 'watch') removeRejectedWatchPlayer('youtube');
+        else removeBlockedShortsPlayer();
+        if (route.kind === 'shorts-video') return;
+      }
+    }
+
+    if (route.kind === 'channel') {
+      const page = extractCurrentYoutubeChannel();
+      const rule = findHidingYoutubeRule(rules, page, route.kind, 'channel');
+      if (rule) {
+        stopMedia();
+        removeMatching('ytd-browse, ytm-browse, ytd-channel-header-renderer, ytd-c4-tabbed-header-renderer, #channel-header');
+        return;
+      }
+    }
+
+    applyYoutubeChannelCards(route, rules);
+    if (route.kind === 'shorts-video') stopStrayVideos('ytd-shorts');
+  }
+
   function youtubeWatchPlayerNeedsResize() {
     const mp = document.querySelector('#movie_player');
     if (!mp) return false;
@@ -407,6 +606,10 @@
   }
 
   function applyYoutubePass(route) {
+    if (state.filterOnly) {
+      applyYoutubeChannelPass(route);
+      return;
+    }
     if (route.kind === 'shorts-video' && route.watchUrl && location.href !== route.watchUrl) {
       stopMedia();
       location.replace(route.watchUrl);
@@ -442,13 +645,21 @@
       'ytd-video-preview',
     ].join(', '));
 
-    if (route.kind === 'home-or-feed') {
+    if (route.kind === 'home-or-feed' || route.kind === 'channel') {
+      // Restricted mode has always treated channel pages like passive
+      // feeds (browse removed below, plus the cosmetic CSS). Channel
+      // filtering is moot once the browse surface is gone.
       removeMatching('ytd-browse, ytm-browse, ytd-rich-grid-renderer');
       stopMedia();
       return;
     }
 
     if (route.kind === 'watch') {
+      // Capture the current channel before the removals below delete the
+      // owner/channel-name subtree it is read from.
+      const hardRule = Restricted?.shouldHideChannel
+        ? findHidingYoutubeRule(enabledYoutubeFilterRules(), extractCurrentYoutubeChannel(), route.kind, 'watch-current')
+        : null;
       const removed = removeMatching([
         '#secondary',
         '#secondary-inner',
@@ -484,6 +695,13 @@
         try { autonext.click(); } catch (_) { /* ignore */ }
       }
       removeMatching('.ytp-autonext-toggle-button');
+      if (hardRule) {
+        // Hard channel rule: block playback of this video outright, ahead
+        // of any AI topic gate (which must not resurrect the player).
+        setHtmlAttr('data-focuslock-video-gate', 'rejected');
+        removeRejectedWatchPlayer('youtube');
+        return;
+      }
       stopStrayVideos('#movie_player, ytd-player');
       observeYoutubeWatchPlayer();
       scheduleYoutubeWatchResize(removed > 0);
@@ -511,6 +729,10 @@
       for (const card of document.querySelectorAll('ytd-video-renderer, ytm-video-with-context-renderer, yt-lockup-view-model')) {
         rewriteShortsLinks(card);
       }
+      // Channel filter on top of restricted search: hard rules hide even
+      // in search; scroll-only rules intentionally allow search results.
+      // Runs before the AI batch so blocked cards never become candidates.
+      applyYoutubeChannelCards(route, enabledYoutubeFilterRules());
       if (state.aiTracking) {
         resetSearchSession(location.href);
         void triggerNextAiBatch(state.searchTotalChecked === 0);
@@ -703,7 +925,15 @@
         deactivate();
         return;
       }
-      setHtmlAttr('data-focuslock-restricted', state.site);
+      if (state.restrictedMode) {
+        setHtmlAttr('data-focuslock-restricted', state.site);
+        setHtmlAttr('data-focuslock-yt-filter', null);
+      } else {
+        // Filter-only: never set the restricted attribute — its CSS would
+        // hide the whole YouTube surface (guide, browse grids, ...).
+        setHtmlAttr('data-focuslock-restricted', null);
+        setHtmlAttr('data-focuslock-yt-filter', 'on');
+      }
       setHtmlAttr('data-focuslock-route', route.kind);
       setHtmlAttr('data-focuslock-ai', state.aiTracking ? 'on' : 'off');
       if (state.site === 'youtube') applyYoutubePass(route);
@@ -781,15 +1011,25 @@
     window.removeEventListener('touchmove', onScrollEvent);
   }
 
-  function activate({ site, aiTracking, aiRevision, aiError, onRouteChange }) {
+  function activate({ site, aiTracking, aiRevision, aiError, onRouteChange, filterOnly, youtubeFilter }) {
     const nextAi = Boolean(aiTracking);
     const nextRev = aiRevision || '';
     const nextErr = aiError || '';
+    const nextFilterOnly = Boolean(filterOnly);
+    const nextRules = Restricted?.normalizeYoutubeChannels?.(youtubeFilter?.rules) || [];
+    const nextFilterRev = youtubeFilter?.revision
+      || Restricted?.youtubeFilterRevision?.(nextRules) || '';
     const urlChanged = state.lastUrl !== location.href;
     const aiChanged = state.aiTracking !== nextAi || state.aiRevision !== nextRev;
-    const siteChanged = !state.active || state.site !== site;
+    const filterChanged = state.youtubeFilter.revision !== nextFilterRev
+      || JSON.stringify(state.youtubeFilter.rules) !== JSON.stringify(nextRules);
+    const siteChanged = !state.active || state.site !== site
+      || state.filterOnly !== nextFilterOnly || state.restrictedMode === nextFilterOnly;
     state.active = true;
     state.site = site;
+    state.filterOnly = nextFilterOnly;
+    state.restrictedMode = !nextFilterOnly;
+    state.youtubeFilter = { rules: nextRules, revision: nextFilterRev };
     state.aiTracking = nextAi;
     state.aiRevision = nextRev;
     state.aiError = nextErr;
@@ -800,21 +1040,26 @@
       state.watchDecisions.clear();
     }
     startObservers();
-    if (siteChanged || aiChanged || urlChanged) applyPass();
+    if (siteChanged || aiChanged || urlChanged || filterChanged) applyPass();
   }
 
   function deactivate() {
     state.active = false;
     state.site = '';
+    state.restrictedMode = false;
+    state.filterOnly = false;
+    state.youtubeFilter = { rules: [], revision: '' };
     state.aiTracking = false;
     state.aiRevision = '';
     state.aiError = '';
     stopObservers();
     setHtmlAttr('data-focuslock-restricted', null);
+    setHtmlAttr('data-focuslock-yt-filter', null);
     setHtmlAttr('data-focuslock-route', null);
     setHtmlAttr('data-focuslock-ai', null);
     setHtmlAttr('data-focuslock-video-gate', null);
     for (const node of document.querySelectorAll('[data-focuslock-hidden]')) node.removeAttribute('data-focuslock-hidden');
+    for (const node of document.querySelectorAll('[data-focuslock-yt-channel-hidden]')) node.removeAttribute('data-focuslock-yt-channel-hidden');
     for (const node of document.querySelectorAll('[data-focuslock-ai-item]')) node.removeAttribute('data-focuslock-ai-item');
     for (const node of document.querySelectorAll('[data-focuslock-x-video]')) node.removeAttribute('data-focuslock-x-video');
     for (const node of document.querySelectorAll('[data-focuslock-x-focal]')) node.removeAttribute('data-focuslock-x-focal');
@@ -828,5 +1073,7 @@
     hadDomRemovals: () => state.removedCount > 0,
     extractYoutubeSearchCandidates,
     extractXSearchCandidates,
+    getCurrentYoutubeChannel: extractCurrentYoutubeChannel,
+    extractYoutubeChannelCandidate,
   };
 })(typeof self !== 'undefined' ? self : globalThis);

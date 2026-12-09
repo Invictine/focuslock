@@ -327,6 +327,11 @@ function scopedState(state) {
     cloudUsage: isRecord(source.cloudUsage) ? source.cloudUsage : null,
     cloudUsageBaseline: normalizeStats(source.cloudUsageBaseline),
     cloudLeisureBaseline: normalizeStats(source.cloudLeisureBaseline),
+    // Local BlockTube rules ride the per-account snapshot (same lifecycle as
+    // cloudSites). No Convex schema yet — cross-device sync is a follow-up.
+    youtubeChannels: self.FocusLockStore?.normalizeYoutubeChannels
+      ? self.FocusLockStore.normalizeYoutubeChannels(source.youtubeChannels)
+      : (Array.isArray(source.youtubeChannels) ? source.youtubeChannels.filter(isRecord) : []),
     cloudPolicyVersion: typeof source.cloudPolicyVersion === 'string' ? source.cloudPolicyVersion : '',
     cloudSitesVersion: nonNegativeNumber(source.cloudSitesVersion, -1),
     cloudPrefsVersion: nonNegativeNumber(source.cloudPrefsVersion, -1),
@@ -438,6 +443,7 @@ async function switchAccountState(state, userId) {
   const target = snapshots[userId];
   if (target) Object.assign(state, target);
   else Object.assign(state, { ...(currentUserId ? { stats: {}, blockedLog: [], blockedTotal: 0 } : {}),
+    youtubeChannels: [],
     cloudSites: [], cloudSitesLoaded: false, leisureStats: {}, cloudPolicy: null, cloudPrefs: null,
     cloudUsage: null, cloudUsageBaseline: {}, cloudLeisureBaseline: {}, cloudPolicyVersion: '',
     cloudSitesVersion: -1, cloudPrefsVersion: -1, cloudNukeVersion: -1 });

@@ -1,12 +1,25 @@
 // Fallback in-page guard: handles SPA navigations, immediate hard redirects,
-// and live restricted YouTube/X uBlock-style DOM removal.
+// and live restricted YouTube/X uBlock-style DOM removal. Also activates the
+// BlockTube-style YouTube channel filter on pages where YouTube itself is
+// not blocked (filter-only mode).
 (() => {
   const Restrictor = globalThis.FocusLockSiteRestrictor;
+  const Restricted = globalThis.FocusLockRestricted;
   let inFlight = false;
   let queued = false;
   let watch = false;
   let wasRestricted = false;
+  let wasFilterOnly = false;
   let timer;
+
+  function enabledYoutubeFilter(v) {
+    const raw = v?.youtubeFilter;
+    if (!raw || !Array.isArray(raw.rules)) return { rules: [], revision: '' };
+    const rules = Restricted?.normalizeYoutubeChannels
+      ? Restricted.normalizeYoutubeChannels(raw.rules).filter((rule) => rule.enabled)
+      : raw.rules.filter((rule) => rule && rule.enabled !== false);
+    return { rules, revision: typeof raw.revision === 'string' ? raw.revision : '' };
+  }
 
   async function check() {
     if (inFlight) {
@@ -27,9 +40,13 @@
         return;
       }
       const isRestrictedSite = Boolean(v.restrictedSite);
-      watch = v.watch === true || isRestrictedSite;
+      const youtubeFilter = enabledYoutubeFilter(v);
+      const hasYoutubeFilter = youtubeFilter.rules.length > 0
+        && Restricted?.siteForUrl?.(url) === 'youtube';
+      watch = v.watch === true || isRestrictedSite || hasYoutubeFilter;
       if (v.blocked && !isRestrictedSite) {
         wasRestricted = false;
+        wasFilterOnly = false;
         Restrictor?.stopMedia?.();
         Restrictor?.deactivate?.();
         const dest = chrome.runtime.getURL('blocked/blocked.html')
@@ -43,16 +60,40 @@
       }
       if (isRestrictedSite) {
         wasRestricted = true;
+        wasFilterOnly = false;
         Restrictor?.activate?.({
           site: v.restrictedSite,
           aiTracking: Boolean(v.aiTracking),
           aiRevision: v.aiRevision || '',
           aiError: v.aiError || '',
+          youtubeFilter,
+          onRouteChange: () => { void check(); },
+        });
+      } else if (hasYoutubeFilter) {
+        // Filter-only: YouTube stays fully usable except cards/playback
+        // from blocked channels. If restricted mode just lifted and it had
+        // removed DOM, reload once to restore that DOM (the fresh page then
+        // re-enters here with wasRestricted=false, so this cannot loop).
+        const needsReload = wasRestricted && Boolean(Restrictor?.hadDomRemovals?.());
+        wasRestricted = false;
+        if (needsReload) {
+          Restrictor?.deactivate?.();
+          location.reload();
+          return;
+        }
+        wasFilterOnly = true;
+        Restrictor?.activate?.({
+          site: 'youtube',
+          filterOnly: true,
+          youtubeFilter,
           onRouteChange: () => { void check(); },
         });
       } else {
-        const needsReload = wasRestricted && Boolean(Restrictor?.hadDomRemovals?.());
+        // Restore DOM removed by restricted mode or by the channel filter
+        // once neither applies (fresh page re-checks cleanly; no loop).
+        const needsReload = (wasRestricted || wasFilterOnly) && Boolean(Restrictor?.hadDomRemovals?.());
         wasRestricted = false;
+        wasFilterOnly = false;
         Restrictor?.deactivate?.();
         if (needsReload) {
           location.reload();
@@ -74,7 +115,14 @@
     }
   }
 
-  chrome.runtime?.onMessage?.addListener?.((msg) => {
+  chrome.runtime?.onMessage?.addListener?.((msg, _sender, sendResponse) => {
+    if (msg?.type === 'getCurrentYoutubeChannel') {
+      let channel = null;
+      try { channel = Restrictor?.getCurrentYoutubeChannel?.() || null; }
+      catch (_) { channel = null; }
+      try { sendResponse({ ok: true, channel }); } catch (_) { /* popup closed */ }
+      return false;
+    }
     if (msg?.type === 'focuslockStateChanged') void check();
   });
   window.addEventListener('focuslock:locationchange', () => { void check(); });
