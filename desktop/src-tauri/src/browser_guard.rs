@@ -8,7 +8,6 @@ use serde::Serialize;
 use std::collections::HashMap;
 
 pub const GRACE_MS: u64 = 60_000;
-const CLOSE_RETRY_MS: u64 = 2_000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BrowserWindowSample {
@@ -35,20 +34,19 @@ struct PendingWindow {
     browser: String,
     started_at_ms: u64,
     reason: &'static str,
-    last_close_attempt_ms: Option<u64>,
+    healthy_since_ms: Option<u64>,
 }
 
 /// Keeps a separate repair cycle for each observed browser HWND.
-/// A healthy profile can cancel only its own window's pending deadline.
+/// Recovery pauses only that window's countdown until its connection stabilizes.
 #[derive(Debug, Default)]
 pub struct BrowserGuard {
     pending: HashMap<isize, PendingWindow>,
 }
 
 impl BrowserGuard {
-    /// Observe the current foreground browser plus already-pending windows and
-    /// return windows whose close request should be retried. `known_windows` is the caller's
-    /// current identity check for existing pending HWNDs; stale/reused handles
+    /// Observe browser windows and return the ones due for a close request.
+    /// `known_windows` contains the current identity of each pending HWND; stale handles
     /// are forgotten before they can receive a close message.
     pub fn update(
         &mut self,
@@ -57,11 +55,6 @@ impl BrowserGuard {
         known_windows: &HashMap<isize, (u32, String)>,
         now_ms: u64,
     ) -> (Option<BrowserRepairState>, Vec<BrowserWindowSample>) {
-        if !required {
-            self.pending.clear();
-            return (None, Vec::new());
-        }
-
         self.pending.retain(|hwnd, pending| {
             known_windows.get(hwnd).is_some_and(|(pid, app_id)| {
                 *pid == pending.process_id && app_id.eq_ignore_ascii_case(&pending.app_id)
@@ -72,35 +65,23 @@ impl BrowserGuard {
             if window.window_handle == 0 || window.process_id == 0 {
                 continue;
             }
-            if window.healthy {
-                // Recovery cancels this window's deadline only. Another
-                // unhealthy profile in the same process keeps its own timer.
-                if self
-                    .pending
-                    .get(&window.window_handle)
-                    .is_some_and(|pending| {
-                        pending.process_id == window.process_id
-                            && pending.app_id.eq_ignore_ascii_case(&window.app_id)
-                    })
-                {
-                    self.pending.remove(&window.window_handle);
+            let pending = self.pending.get_mut(&window.window_handle).filter(|pending| {
+                pending.process_id == window.process_id
+                    && pending.app_id.eq_ignore_ascii_case(&window.app_id)
+            });
+            if let Some(pending) = pending {
+                if window.healthy {
+                    let healthy_since = *pending.healthy_since_ms.get_or_insert(now_ms);
+                    if now_ms.saturating_sub(healthy_since) >= GRACE_MS {
+                        self.pending.remove(&window.window_handle);
+                    }
+                } else if let Some(healthy_since) = pending.healthy_since_ms.take() {
+                    // A short reconnect pauses the budget without refilling it.
+                    pending.started_at_ms += now_ms.saturating_sub(healthy_since);
                 }
                 continue;
             }
-
-            let reason = if is_unsupported_browser(&window.app_id) {
-                "browser_unsupported"
-            } else {
-                "extension_missing"
-            };
-            let same_identity = self
-                .pending
-                .get(&window.window_handle)
-                .is_some_and(|pending| {
-                    pending.process_id == window.process_id
-                        && pending.app_id.eq_ignore_ascii_case(&window.app_id)
-                });
-            if !same_identity {
+            if required && !window.healthy {
                 self.pending.insert(
                     window.window_handle,
                     PendingWindow {
@@ -108,28 +89,31 @@ impl BrowserGuard {
                         app_id: window.app_id.clone(),
                         browser: window.browser.clone(),
                         started_at_ms: now_ms,
-                        reason,
-                        last_close_attempt_ms: None,
+                        reason: if is_unsupported_browser(&window.app_id) {
+                            "browser_unsupported"
+                        } else {
+                            "extension_missing"
+                        },
+                        healthy_since_ms: None,
                     },
                 );
             }
         }
 
+        // Keep unresolved incidents while the optional checker is switched off.
+        if !required {
+            return (None, Vec::new());
+        }
+
         let mut due: Vec<_> = self
             .pending
-            .iter_mut()
+            .iter()
             .filter_map(|(hwnd, pending)| {
-                if now_ms.saturating_sub(pending.started_at_ms) < GRACE_MS
-                    || pending
-                        .last_close_attempt_ms
-                        .is_some_and(|last| now_ms.saturating_sub(last) < CLOSE_RETRY_MS)
+                if pending.healthy_since_ms.is_some()
+                    || now_ms.saturating_sub(pending.started_at_ms) < GRACE_MS
                 {
                     return None;
                 }
-                pending.last_close_attempt_ms = Some(now_ms);
-                // A close request is one repair attempt. If the window stays
-                // open, give the user a fresh repair interval before retrying.
-                pending.started_at_ms = now_ms;
                 Some(BrowserWindowSample {
                     window_handle: *hwnd,
                     process_id: pending.process_id,
@@ -141,18 +125,7 @@ impl BrowserGuard {
             .collect();
         due.sort_by_key(|window| window.window_handle);
 
-        let state = self
-            .pending
-            .iter()
-            .min_by_key(|(hwnd, pending)| (pending.started_at_ms, **hwnd))
-            .map(|(_, pending)| BrowserRepairState {
-                browser: pending.browser.clone(),
-                app_id: pending.app_id.clone(),
-                grace_remaining_seconds: GRACE_MS
-                    .saturating_sub(now_ms.saturating_sub(pending.started_at_ms))
-                    .div_ceil(1_000),
-                reason: pending.reason,
-            });
+        let state = self.repair_window_handle().and_then(|hwnd| self.repair_state(hwnd, now_ms));
         (state, due)
     }
 
@@ -168,16 +141,37 @@ impl BrowserGuard {
             .collect()
     }
 
+    pub fn is_recovering(&self, hwnd: isize) -> bool {
+        self.pending.get(&hwnd).is_some_and(|pending| pending.healthy_since_ms.is_some())
+    }
+
     /// Select the same window as the repair notice, including deterministic
     /// ordering when multiple windows started their countdown together.
     pub fn repair_window_handle(&self) -> Option<isize> {
-        self.pending.iter().min_by_key(|(hwnd, pending)| (pending.started_at_ms, **hwnd))
+        self.pending.iter().filter(|(_, pending)| pending.healthy_since_ms.is_none())
+            .min_by_key(|(hwnd, pending)| (pending.started_at_ms, **hwnd))
             .map(|(hwnd, _)| *hwnd)
     }
 
-    pub fn retry_close(&mut self, hwnd: isize) {
+    pub fn repair_state(&self, hwnd: isize, now_ms: u64) -> Option<BrowserRepairState> {
+        let pending = self.pending.get(&hwnd)?;
+        if pending.healthy_since_ms.is_some() {
+            return None;
+        }
+        Some(BrowserRepairState {
+            browser: pending.browser.clone(),
+            app_id: pending.app_id.clone(),
+            grace_remaining_seconds: GRACE_MS
+                .saturating_sub(now_ms.saturating_sub(pending.started_at_ms))
+                .div_ceil(1_000),
+            reason: pending.reason,
+        })
+    }
+
+    /// Start another repair interval only after attempting the native close.
+    pub fn record_close_attempt(&mut self, hwnd: isize, now_ms: u64) {
         if let Some(pending) = self.pending.get_mut(&hwnd) {
-            pending.last_close_attempt_ms = None;
+            pending.started_at_ms = now_ms;
         }
     }
 
@@ -186,9 +180,8 @@ impl BrowserGuard {
     pub fn reset_browser(&mut self, app_id: &str, now_ms: u64) {
         let app_id = base_app_id(app_id);
         for pending in self.pending.values_mut() {
-            if base_app_id(&pending.app_id) == app_id {
+            if pending.healthy_since_ms.is_none() && base_app_id(&pending.app_id) == app_id {
                 pending.started_at_ms = now_ms;
-                pending.last_close_attempt_ms = None;
             }
         }
     }
@@ -262,13 +255,16 @@ mod tests {
 
         let (_, due) = guard.update(true, &[], &known(&all), 60_000);
         assert_eq!(due.iter().map(|window| window.window_handle).collect::<Vec<_>>(), [10]);
+        guard.record_close_attempt(10, 60_000);
         let (state, due) = guard.update(true, &[], &known(&all), 61_999);
         assert!(due.is_empty());
         assert_eq!(state.unwrap().grace_remaining_seconds, 19);
         let (_, due) = guard.update(true, &[], &known(&all), 80_000);
         assert_eq!(due.iter().map(|window| window.window_handle).collect::<Vec<_>>(), [11]);
+        guard.record_close_attempt(11, 80_000);
         let (_, due) = guard.update(true, &[], &known(&all), 120_000);
         assert_eq!(due.iter().map(|window| window.window_handle).collect::<Vec<_>>(), [10]);
+        guard.record_close_attempt(10, 120_000);
         let (_, due) = guard.update(true, &[], &known(&all), 140_000);
         assert_eq!(due.iter().map(|window| window.window_handle).collect::<Vec<_>>(), [11]);
     }
@@ -283,7 +279,7 @@ mod tests {
         let healthy_one = sample(10, 100, "chrome.exe", true);
         let (_, due) = guard.update(true, &[healthy_one, two.clone()], &known(&both), 59_000);
         assert!(due.is_empty());
-        assert_eq!(guard.pending_count(), 1);
+        assert!(guard.repair_state(10, 59_000).is_none());
         let (_, due) = guard.update(true, &[], &known(&[two]), 60_000);
         assert_eq!(
             due.iter()
@@ -310,15 +306,56 @@ mod tests {
     }
 
     #[test]
-    fn healthy_restoration_cancels_and_later_outage_gets_new_grace() {
+    fn sustained_healthy_restoration_cancels_and_later_outage_gets_new_grace() {
         let mut guard = BrowserGuard::default();
         let unhealthy = sample(10, 100, "chrome.exe", false);
         let known = known(&[unhealthy.clone()]);
         guard.update(true, &[unhealthy.clone()], &known, 0);
         let healthy = sample(10, 100, "chrome.exe", true);
-        assert!(guard.update(true, &[healthy], &known, 30_000).0.is_none());
-        let (state, _) = guard.update(true, &[unhealthy.clone()], &known, 40_000);
+        assert!(guard.update(true, &[healthy.clone()], &known, 30_000).0.is_none());
+        assert!(guard.update(true, &[healthy], &known, 90_000).0.is_none());
+        let (state, _) = guard.update(true, &[unhealthy], &known, 91_000);
         assert_eq!(state.unwrap().grace_remaining_seconds, 60);
+    }
+
+    #[test]
+    fn quick_extension_reconnect_keeps_the_remaining_grace() {
+        let mut guard = BrowserGuard::default();
+        let unhealthy = sample(10, 100, "chrome.exe", false);
+        let healthy = sample(10, 100, "chrome.exe", true);
+        let known = known(std::slice::from_ref(&unhealthy));
+        guard.update(true, std::slice::from_ref(&unhealthy), &known, 0);
+        let (repair, due) = guard.update(true, &[healthy], &known, 45_000);
+        assert!(repair.is_none() && due.is_empty());
+
+        let (repair, due) = guard.update(true, std::slice::from_ref(&unhealthy), &known, 50_000);
+        assert_eq!(repair.unwrap().grace_remaining_seconds, 15);
+        assert!(due.is_empty());
+        let (_, due) = guard.update(true, &[unhealthy], &known, 65_000);
+        assert_eq!(due[0].window_handle, 10);
+    }
+
+    #[test]
+    fn turning_checker_off_does_not_reset_an_unresolved_deadline() {
+        let mut guard = BrowserGuard::default();
+        let unhealthy = sample(10, 100, "chrome.exe", false);
+        let known = known(std::slice::from_ref(&unhealthy));
+        let windows = std::slice::from_ref(&unhealthy);
+        guard.update(true, windows, &known, 0);
+        let (repair, due) = guard.update(false, windows, &known, 40_000);
+        assert!(repair.is_none() && due.is_empty());
+        let (repair, due) = guard.update(true, windows, &known, 50_000);
+        assert_eq!(repair.unwrap().grace_remaining_seconds, 10);
+        assert!(due.is_empty());
+
+        // An expired sample does not consume grace if the switch changes
+        // before tracking can send the native close request.
+        let (_, due) = guard.update(true, windows, &known, 60_000);
+        assert_eq!(due[0].window_handle, 10);
+        let (repair, due) = guard.update(false, windows, &known, 65_000);
+        assert!(repair.is_none() && due.is_empty());
+        let (_, due) = guard.update(true, windows, &known, 66_000);
+        assert_eq!(due[0].window_handle, 10);
     }
 
     #[test]
@@ -368,6 +405,7 @@ mod tests {
         guard.reset_browser("C:\\Apps\\Chrome.exe", 50_000);
         let (_, due) = guard.update(true, &[], &known(&both), 60_000);
         assert_eq!(due.iter().map(|window| window.window_handle).collect::<Vec<_>>(), [11]);
+        guard.record_close_attempt(11, 60_000);
         let (state, due) = guard.update(true, &[], &known(&both), 100_000);
         assert!(due.is_empty());
         assert_eq!(state.unwrap().grace_remaining_seconds, 10);
@@ -383,6 +421,7 @@ mod tests {
         guard.update(true, &[chrome], &known, 0);
         let (_, due) = guard.update(true, &[], &known, GRACE_MS);
         assert_eq!(due.len(), 1);
+        guard.record_close_attempt(10, GRACE_MS);
         let (state, due) = guard.update(true, &[], &known, GRACE_MS + 1);
         assert!(due.is_empty());
         assert_eq!(state.unwrap().grace_remaining_seconds, 60);
@@ -391,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn disabling_requirement_clears_all_pending_windows() {
+    fn drops_destroyed_windows_while_disabled() {
         let mut guard = BrowserGuard::default();
         let chrome = sample(10, 100, "chrome.exe", false);
         guard.update(true, &[chrome.clone()], &known(&[chrome]), 0);

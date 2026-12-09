@@ -27,6 +27,7 @@ pub struct BrowserWindowIdentity {
     pub process_id: u32,
     pub app_id: String,
     pub app_name: String,
+    pub visible: bool,
 }
 
 pub fn normalized_domain(value: &str) -> Option<String> {
@@ -240,6 +241,7 @@ mod platform {
                 process_id: pid,
                 app_name: friendly_app_name(&app_id),
                 app_id,
+                visible: IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool(),
             })
         }
     }
@@ -327,6 +329,9 @@ mod platform {
         unsafe {
             if !IsWindow(Some(hwnd)).as_bool() {
                 return Err("Warning window no longer exists".into());
+            }
+            if IsWindowVisible(hwnd).as_bool() {
+                return Ok(());
             }
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             SetWindowPos(

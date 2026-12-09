@@ -38,7 +38,10 @@
     }
 
     async function collectSnapshot() {
-      const windowsPromise = safely(api.windows.getAll({ populate: true }));
+      const windowsPromise = safely(api.windows.getAll({
+        populate: true,
+        windowTypes: ['normal', 'popup']
+      }));
       const permissionsPromise = safely(api.permissions.contains({
         origins: ['http://*/*', 'https://*/*']
       }));
@@ -51,11 +54,15 @@
 
       const reports = [];
       for (const window of Array.isArray(windows) ? windows : []) {
-        if (window.type !== 'normal' || window.state === 'minimized') continue;
+        if ((window.type !== 'normal' && window.type !== 'popup') || window.state === 'minimized') continue;
         const activeTab = Array.isArray(window.tabs)
           ? window.tabs.find(tab => tab && tab.active)
           : null;
         if (!activeTab) continue;
+        // Chrome extension and browser UI popups are not website windows.
+        // Keep normal browser windows as before, but lease a popup only when
+        // its active tab is an actual web page.
+        if (window.type === 'popup' && !/^https?:\/\//i.test(String(activeTab.url || ''))) continue;
 
         const report = {
           id: Number(window.id),

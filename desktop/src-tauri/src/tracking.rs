@@ -1387,17 +1387,23 @@ fn update_browser_repair_guard(
     // drops their stale deadlines. Newly discovered browser windows also get
     // their own deadline even while FocusLock's Settings is foreground.
     for (hwnd, expected_pid, expected_app) in guard.pending_identities() {
+        if known_windows.contains_key(&hwnd) {
+            continue;
+        }
         if let Some(identity) = browser_window_identity(hwnd) {
             if identity.process_id == expected_pid
                 && identity.app_id.eq_ignore_ascii_case(&expected_app)
             {
                 known_windows.insert(hwnd, (identity.process_id, identity.app_id.clone()));
+                // The bridge stops reporting minimized windows. A window that
+                // was healthy when minimized is not a new connection failure.
+                if !identity.visible && guard.is_recovering(hwnd) {
+                    continue;
+                }
                 samples.insert(hwnd, BrowserWindowSample {
-                    healthy: required
-                        && crate::browser_bridge::supported_browser(&identity.app_id)
-                        && crate::browser_bridge::read_window_health(
-                            lease_dir, hwnd, identity.process_id, &identity.app_id, wall_now,
-                        ),
+                    healthy: crate::browser_bridge::read_window_health(
+                        lease_dir, hwnd, identity.process_id, &identity.app_id, wall_now,
+                    ),
                     window_handle: hwnd,
                     process_id: identity.process_id,
                     app_id: identity.app_id,
@@ -1410,10 +1416,14 @@ fn update_browser_repair_guard(
     let samples: Vec<_> = samples.into_values().collect();
     let (scan, repair_state, due) = observe_browser_samples(
         guard, required, &samples, &known_windows, guard_now, wall_now, scan_error);
+    let foreground_repair = required.then(|| {
+        let hwnd = crate::browser_warning::foreground_target(app)?;
+        guard.repair_state(hwnd, guard_now).map(|state| (hwnd, state))
+    }).flatten();
     if let Some(runtime) = runtime {
-        runtime.set(repair_state.clone());
+        runtime.set(foreground_repair.as_ref().map(|(_, state)| state.clone()).or(repair_state));
     }
-    crate::browser_warning::sync_window(app, repair_state.as_ref());
+    crate::browser_warning::sync_window(app, foreground_repair.as_ref().map(|(hwnd, state)| (*hwnd, state)));
 
     for window in due {
         // A settings click or disabled switch may arrive while the
@@ -1431,12 +1441,12 @@ fn update_browser_repair_guard(
             window.process_id,
             &window.app_id,
         ) {
-            // The next repair cycle gets its own full grace interval.
-            guard.retry_close(window.window_handle);
             if let Ok(mut last) = last_error.lock() {
                 *last = Some(error);
             }
         }
+        // A race with the checker switch or a healthy lease must not renew grace.
+        guard.record_close_attempt(window.window_handle, guard_now);
     }
     scan
 }

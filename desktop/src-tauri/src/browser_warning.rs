@@ -11,20 +11,18 @@ const NOTICE_GRACE_THRESHOLD_SECONDS: u64 = GRACE_MS / 1_000 - 4;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct NoticeVisibility {
-    visible: bool,
+    visible_for: Option<isize>,
 }
 
 impl NoticeVisibility {
-    fn update(&mut self, state: Option<&BrowserRepairState>) -> bool {
-        match state {
-            None => self.visible = false,
-            Some(state) if state.reason == "browser_unsupported" => self.visible = true,
-            Some(state) if state.grace_remaining_seconds <= NOTICE_GRACE_THRESHOLD_SECONDS => {
-                self.visible = true;
-            }
-            Some(_) => {}
-        }
-        self.visible
+    fn update(&mut self, repair: Option<(isize, &BrowserRepairState)>) -> bool {
+        self.visible_for = repair.and_then(|(hwnd, state)| {
+            (self.visible_for == Some(hwnd)
+                || state.reason == "browser_unsupported"
+                || state.grace_remaining_seconds <= NOTICE_GRACE_THRESHOLD_SECONDS)
+                .then_some(hwnd)
+        });
+        self.visible_for.is_some()
     }
 }
 
@@ -59,16 +57,37 @@ pub fn build_browser_warning_window(app: &AppHandle) -> tauri::Result<WebviewWin
         .build()
 }
 
+/// Only the actual foreground HWND can present its warning. Owned Chrome
+/// menus have their own HWND; looking up their browser owner would cover them.
+pub fn foreground_target(app: &AppHandle) -> Option<isize> {
+    #[cfg(windows)]
+    {
+        let foreground = crate::windows_capture::foreground_window()?;
+        let warning = app.get_webview_window(WINDOW_LABEL)?.hwnd().ok()?;
+        if foreground == warning.0 as isize {
+            // Keep the notice usable while the user clicks or drags it.
+            let runtime = app.try_state::<BrowserRepairRuntime>()?;
+            return runtime.notice_visibility.lock().ok()?.visible_for;
+        }
+        Some(foreground)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        None
+    }
+}
+
 /// Reflect the latest repair state in the warning window. Failure to show or
 /// hide the notice never pauses the native timer or affects the close request.
-pub fn sync_window(app: &AppHandle, state: Option<&BrowserRepairState>) {
+pub fn sync_window(app: &AppHandle, repair: Option<(isize, &BrowserRepairState)>) {
     let Some(window) = app.get_webview_window(WINDOW_LABEL) else {
         return;
     };
     let visible = app
         .try_state::<BrowserRepairRuntime>()
-        .and_then(|runtime| runtime.notice_visibility.lock().ok().map(|mut latch| latch.update(state)))
-        .unwrap_or_else(|| NoticeVisibility::default().update(state));
+        .and_then(|runtime| runtime.notice_visibility.lock().ok().map(|mut latch| latch.update(repair)))
+        .unwrap_or_else(|| NoticeVisibility::default().update(repair));
     if visible {
         #[cfg(windows)]
         if let Ok(hwnd) = window.hwnd() {
@@ -109,33 +128,33 @@ mod tests {
     #[test]
     fn supported_notice_debounces_and_recovers_without_a_flash() {
         let mut notice = NoticeVisibility::default();
-        assert!(!notice.update(Some(&state(60, "extension_missing"))));
-        assert!(!notice.update(Some(&state(59, "extension_missing"))));
-        assert!(!notice.update(Some(&state(58, "extension_missing"))));
-        assert!(!notice.update(Some(&state(57, "extension_missing"))));
+        assert!(!notice.update(Some((10, &state(60, "extension_missing")))));
+        assert!(!notice.update(Some((10, &state(59, "extension_missing")))));
+        assert!(!notice.update(Some((10, &state(58, "extension_missing")))));
+        assert!(!notice.update(Some((10, &state(57, "extension_missing")))));
         assert!(!notice.update(None));
     }
 
     #[test]
     fn sustained_loss_shows_at_threshold_and_latches_across_countdown_reset() {
         let mut notice = NoticeVisibility::default();
-        assert!(!notice.update(Some(&state(57, "extension_missing"))));
-        assert!(notice.update(Some(&state(56, "extension_missing"))));
-        assert!(notice.update(Some(&state(60, "extension_missing"))));
+        assert!(!notice.update(Some((10, &state(57, "extension_missing")))));
+        assert!(notice.update(Some((10, &state(56, "extension_missing")))));
+        assert!(notice.update(Some((10, &state(60, "extension_missing")))));
     }
 
     #[test]
     fn recovery_resets_latch_and_new_outage_debounces() {
         let mut notice = NoticeVisibility::default();
-        assert!(notice.update(Some(&state(56, "extension_missing"))));
+        assert!(notice.update(Some((10, &state(56, "extension_missing")))));
         assert!(!notice.update(None));
-        assert!(!notice.update(Some(&state(60, "extension_missing"))));
+        assert!(!notice.update(Some((10, &state(60, "extension_missing")))));
     }
 
     #[test]
     fn unsupported_browser_shows_immediately_and_none_hides_immediately() {
         let mut notice = NoticeVisibility::default();
-        assert!(notice.update(Some(&state(60, "browser_unsupported"))));
+        assert!(notice.update(Some((10, &state(60, "browser_unsupported")))));
         assert!(!notice.update(None));
     }
 
@@ -155,16 +174,38 @@ mod tests {
         let mut guard = BrowserGuard::default();
         let mut notice = NoticeVisibility::default();
         let (repair, due) = guard.update(true, &[window.clone()], &known, 0);
-        assert!(!notice.update(repair.as_ref()));
+        assert!(!notice.update(repair.as_ref().map(|state| (10, state))));
         assert!(due.is_empty());
         let (repair, due) = guard.update(true, &[window.clone()], &known, 4_000);
-        assert!(notice.update(repair.as_ref()));
+        assert!(notice.update(repair.as_ref().map(|state| (10, state))));
         assert_eq!(repair.unwrap().grace_remaining_seconds, 56);
         assert!(due.is_empty());
         let (repair, due) = guard.update(true, &[window], &known, GRACE_MS);
-        assert!(notice.update(repair.as_ref()));
+        assert!(notice.update(repair.as_ref().map(|state| (10, state))));
         assert_eq!(due.len(), 1);
         assert_eq!(due[0].window_handle, 10);
+    }
+
+    #[test]
+    fn warning_does_not_follow_focus_into_a_menu_or_another_profile() {
+        use crate::browser_guard::{BrowserGuard, BrowserWindowSample};
+        use std::collections::HashMap;
+
+        let window = BrowserWindowSample {
+            window_handle: 10,
+            process_id: 100,
+            app_id: "chrome.exe".into(),
+            browser: "Chrome".into(),
+            healthy: false,
+        };
+        let known = HashMap::from([(10, (100, "chrome.exe".into()))]);
+        let mut guard = BrowserGuard::default();
+        guard.update(true, &[window], &known, 0);
+        let mut notice = NoticeVisibility::default();
+        for (foreground, expected) in [(10, true), (11, false), (12, false), (10, true)] {
+            let repair = guard.repair_state(foreground, 10_000);
+            assert_eq!(notice.update(repair.as_ref().map(|state| (foreground, state))), expected);
+        }
     }
 }
 

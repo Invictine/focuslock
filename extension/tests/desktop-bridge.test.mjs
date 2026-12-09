@@ -18,6 +18,7 @@ function event() {
 function harness(overrides = {}) {
   const ports = [];
   let connectAttempts = 0;
+  const windowQueries = [];
   const windows = [
     { id: 10, type: 'normal', state: 'normal', left: 11, top: 12, width: 900, height: 700,
       tabs: [{ active: true, title: 'Example page', url: 'https://private.example/path' }] },
@@ -45,7 +46,10 @@ function harness(overrides = {}) {
       }
     },
     windows: {
-      getAll: async () => overrides.windows ? overrides.windows() : windows,
+      getAll: async query => {
+        windowQueries.push(query);
+        return overrides.windows ? overrides.windows() : windows;
+      },
       onFocusChanged: event(), onBoundsChanged: event(), onCreated: event(), onRemoved: event()
     },
     tabs: { onActivated: event(), onUpdated: event() },
@@ -63,7 +67,7 @@ function harness(overrides = {}) {
   const timerApi = overrides.timerApi || { setInterval, clearInterval, setTimeout, clearTimeout };
   const context = { self: {}, globalThis: {}, ...timerApi, Promise };
   vm.runInNewContext(source, context);
-  return { bridge: context.self.FocusLockDesktopBridge, chrome, ports, windows,
+  return { bridge: context.self.FocusLockDesktopBridge, chrome, ports, windows, windowQueries,
     get connectAttempts() { return connectAttempts; } };
 }
 
@@ -114,6 +118,26 @@ test('sends native heartbeat with visible window titles and permission state, ne
     origins: ['http://*/*', 'https://*/*']
   }));
   assert.equal(JSON.stringify(ports[0].messages[0]).includes('private.example'), false);
+  bridge.stop();
+});
+
+test('reports website popup windows but excludes browser UI popups', async () => {
+  const windows = [
+    { id: 21, type: 'popup', state: 'normal', left: 2, top: 3, width: 640, height: 480,
+      tabs: [{ active: true, title: 'Detached article', url: 'https://news.example/article' }] },
+    { id: 22, type: 'popup', state: 'normal', left: 4, top: 5, width: 360, height: 540,
+      tabs: [{ active: true, title: 'FocusLock', url: 'chrome-extension://abc/popup.html' }] },
+    { id: 23, type: 'popup', state: 'normal', tabs: [{ active: true, title: 'Profile' }] }
+  ];
+  const { bridge, chrome, ports, windowQueries } = harness({ windows: async () => windows });
+  bridge.start(chrome);
+  await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(windowQueries[0])), {
+    populate: true, windowTypes: ['normal', 'popup']
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(ports[0].messages[0].windows)), [
+    { id: 21, title: 'Detached article', incognito: false, left: 2, top: 3, width: 640, height: 480 }
+  ]);
   bridge.stop();
 });
 

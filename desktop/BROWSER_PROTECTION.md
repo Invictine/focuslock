@@ -38,15 +38,18 @@ native acceptance testing.
 - Leases expire after ten seconds. Missing permissions, disabled or removed
   extensions, guest profiles, or crashed native hosts produce a missing lease.
 - When an unprotected browser window is observed, a compact notice gives you
-  60 seconds to install or enable the extension. The notice leaves the browser
-  usable. Extension settings and browser settings remain available.
+  60 seconds to install or enable the extension. The notice appears when that
+  window has focus and hides while its profile menu or another window has focus.
+  Extension settings and browser settings remain available.
 - The countdown continues when another app takes focus. Switching windows,
   profiles, or processes does not reset an existing window's countdown. A
   newly opened window gets its own full 60 seconds. Closing the notice does
   not cancel the countdown.
-- A valid extension connection cancels that window's pending close. A later
-  outage starts a fresh countdown for that window. Restoring one profile
-  does not cancel another profile's close.
+- A valid extension connection hides the notice and pauses that window's
+  countdown. After 60 seconds of healthy checks, a later outage gets a fresh
+  minute. A brief reconnect resumes with the remaining time. Turning the checker
+  off suspends warnings and close requests while retaining unresolved deadlines.
+  Restoring one profile leaves other profiles' countdowns in place.
 - At the deadline, FocusLock asks the affected browser window to close using
   Windows' normal close message, after checking its handle, PID, and executable.
   It does not terminate unrelated browser profiles or processes. A browser may
