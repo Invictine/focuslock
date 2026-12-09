@@ -1064,6 +1064,10 @@ pub fn get_running_apps() -> Result<Vec<crate::windows_capture::RunningApp>, Str
     get_running_windows()
 }
 #[tauri::command]
+pub fn get_app_icon(app_id: String) -> Option<String> {
+    crate::windows_capture::app_icon_data_url(&app_id)
+}
+#[tauri::command]
 pub fn start_tracking(app: AppHandle, state: State<'_, TrackerRuntime>) -> TrackerStatus {
     state.start(app);
     state.status()

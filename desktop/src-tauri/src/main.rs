@@ -147,6 +147,7 @@ fn main() {
             tracking::sync_frog_lock,
             tracking::emergency_disable_frog,
             tracking::get_running_apps,
+            tracking::get_app_icon,
             tracking::set_tracker_config,
             tracking::set_browser_protection_policy,
             tracking::set_browser_protection_enabled,

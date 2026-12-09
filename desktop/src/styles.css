@@ -1086,6 +1086,32 @@ button {
   font-size: 11px;
 }
 
+.boundary-row-usage {
+  flex: none;
+  color: var(--fl-on-surface-variant);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.target-icon {
+  position: relative;
+  overflow: hidden;
+}
+
+.target-icon-img {
+  position: absolute;
+  inset: 3px;
+  width: calc(100% - 6px);
+  height: calc(100% - 6px);
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.target-icon-img.is-failed {
+  display: none;
+}
+
 .switch {
   width: 36px;
   height: 20px;
@@ -2104,6 +2130,14 @@ input[type="range"] {
 
 .boundary-group-row-main:disabled {
   cursor: default;
+}
+
+/* Beat `.boundary-row > :is(.letter-icon, button, .permanent-badge)` above,
+   which otherwise keeps the group main button at its intrinsic width and
+   leaves the switch stranded next to the copy instead of at the row edge. */
+.boundary-row > .boundary-group-row-main {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .boundary-group-row-copy {

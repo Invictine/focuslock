@@ -4207,6 +4207,99 @@ function loadDismissedAutoMerges(storageKey: string): Set<string> {
   }
 }
 
+// Real target icons: Windows apps expose an icon through the native
+// `get_app_icon` command (resolved by executable basename; Android-synced
+// package names simply miss and fall back to the letter), websites use the
+// Google favicon service. Both render inside the existing .letter-icon box
+// so row layout never shifts.
+const appIconCache = new Map<string, string | null>();
+const appIconInFlight = new Map<string, Promise<string | null>>();
+
+function loadAppIcon(key: string): Promise<string | null> {
+  const cached = appIconCache.get(key);
+  if (cached !== undefined) return Promise.resolve(cached);
+  const pending = appIconInFlight.get(key);
+  if (pending) return pending;
+  const promise = (async (): Promise<string | null> => {
+    try {
+      const value: unknown = await invoke("get_app_icon", { appId: key });
+      const url =
+        typeof value === "string" && value.startsWith("data:") ? value : null;
+      appIconCache.set(key, url);
+      return url;
+    } catch {
+      appIconCache.set(key, null);
+      return null;
+    } finally {
+      appIconInFlight.delete(key);
+    }
+  })();
+  appIconInFlight.set(key, promise);
+  return promise;
+}
+
+function useAppIcon(key: string | null | undefined): string | null {
+  const normalized = key ? key.toLowerCase() : null;
+  const [iconUrl, setIconUrl] = useState<string | null>(() =>
+    normalized ? appIconCache.get(normalized) ?? null : null,
+  );
+  useEffect(() => {
+    if (!normalized) {
+      setIconUrl(null);
+      return;
+    }
+    setIconUrl(appIconCache.get(normalized) ?? null);
+    if (appIconCache.has(normalized)) return;
+    let alive = true;
+    loadAppIcon(normalized)
+      .then((url) => {
+        if (alive) setIconUrl(url);
+      })
+      .catch(() => {
+        if (alive) setIconUrl(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [normalized]);
+  return iconUrl;
+}
+
+function TargetIcon({
+  kind,
+  iconKey,
+  label,
+}: {
+  kind: "app" | "website";
+  iconKey: string;
+  label: string;
+}) {
+  const appIconUrl = useAppIcon(kind === "app" ? iconKey : null);
+  const [failedKey, setFailedKey] = useState<string | null>(null);
+  const domain = kind === "website" ? normalizeSiteKey(iconKey) : "";
+  const src =
+    kind === "website"
+      ? domain
+        ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`
+        : null
+      : appIconUrl;
+  const failed = src !== null && failedKey === `${kind}:${src}`;
+  return (
+    <span className="letter-icon target-icon" aria-hidden="true">
+      {(label || iconKey || "?").charAt(0).toUpperCase()}
+      {src && (
+        <img
+          className={`target-icon-img${failed ? " is-failed" : ""}`}
+          src={src}
+          alt=""
+          draggable={false}
+          onError={() => setFailedKey(`${kind}:${src}`)}
+        />
+      )}
+    </span>
+  );
+}
+
 const BoundaryAppRowItem = memo(function BoundaryAppRowItem({
   row,
   selectMode,
@@ -4243,20 +4336,18 @@ const BoundaryAppRowItem = memo(function BoundaryAppRowItem({
           <Icon name="check" size={14} />
         </button>
       )}
-      <span className="letter-icon">
-        {row.name.charAt(0).toUpperCase()}
-      </span>
+      <TargetIcon kind="app" iconKey={row.key} label={row.name} />
       <div>
         <strong>{row.name}</strong>
         <p>
           <span className="category-label">{row.category}</span> ·{" "}
-          {row.minutes > 0 ? `${row.minutes} min today` : "No time today"} ·{" "}
           {row.source === "windows"
             ? "Observed on this PC"
             : "Synced from Android"}
         </p>
       </div>
       {row.permanent && <span className="permanent-badge">Permanent</span>}
+      <span className="boundary-row-usage">{fmt(row.minutes * 60)}</span>
       <button
         type="button"
         className={`switch ${row.isBlocked ? "on" : ""} ${row.permanent ? "permanent" : ""}`}
@@ -4320,17 +4411,16 @@ const BoundarySiteRowItem = memo(function BoundarySiteRowItem({
           <Icon name="check" size={14} />
         </button>
       )}
-      <span className="letter-icon">
-        {(site.displayName || site.domain).charAt(0).toUpperCase()}
-      </span>
+      <TargetIcon
+        kind="website"
+        iconKey={site.domain}
+        label={site.displayName || site.domain}
+      />
       <div>
         <strong>{site.displayName || site.domain}</strong>
         <p>
           <span className="category-label">{site.permanent ? "Permanent" : site.category}</span> ·{" "}
           {site.domain}
-          {minutesSeconds > 0
-            ? ` · ${Math.round(minutesSeconds / 60)} min today`
-            : ""}
         </p>
       </div>
       {site.isCustom && !site.permanent && (
@@ -4344,6 +4434,7 @@ const BoundarySiteRowItem = memo(function BoundarySiteRowItem({
           ×
         </button>
       )}
+      <span className="boundary-row-usage">{fmt(minutesSeconds)}</span>
       <button
         type="button"
         className={`switch ${site.isBlocked ? "on" : ""} ${site.permanent ? "permanent" : ""}`}
@@ -4950,34 +5041,56 @@ const BoundariesPage = memo(function BoundariesPage({
     return ["All", "Blocked", ...distinct];
   }, [sites]);
 
+  // Boundaries order: blocked first, then most usage today, then name.
+  // Applied only to these filtered lists — the shared appRows/sites memos
+  // keep their alphabetical order for other consumers.
   const filteredApps = useMemo(() => {
     const needle = appDebouncedQ.toLowerCase();
-    return appRows.filter((row) => {
-      const matchesSearch =
-        !needle ||
-        row.name.toLowerCase().includes(needle) ||
-        row.key.toLowerCase().includes(needle);
-      const matchesCategory =
-        appCategory === "All" ||
-        (appCategory === "Blocked" ? row.isBlocked : row.category === appCategory);
-      const matchesSystem = showSystem || !row.system || row.isBlocked;
-      return matchesSearch && matchesCategory && matchesSystem;
-    });
+    return appRows
+      .filter((row) => {
+        const matchesSearch =
+          !needle ||
+          row.name.toLowerCase().includes(needle) ||
+          row.key.toLowerCase().includes(needle);
+        const matchesCategory =
+          appCategory === "All" ||
+          (appCategory === "Blocked" ? row.isBlocked : row.category === appCategory);
+        const matchesSystem = showSystem || !row.system || row.isBlocked;
+        return matchesSearch && matchesCategory && matchesSystem;
+      })
+      .sort(
+        (a, b) =>
+          Number(b.isBlocked) - Number(a.isBlocked) ||
+          b.minutes - a.minutes ||
+          a.name.toLowerCase().localeCompare(b.name.toLowerCase()) ||
+          a.key.toLowerCase().localeCompare(b.key.toLowerCase()),
+      );
   }, [appRows, appDebouncedQ, appCategory, showSystem]);
 
   const filteredSites = useMemo(() => {
     const needle = siteDebouncedQ.toLowerCase();
-    return sites.filter((site) => {
-      const matchesSearch =
-        !needle ||
-        site.domain.toLowerCase().includes(needle) ||
-        site.displayName.toLowerCase().includes(needle);
-      const matchesCategory =
-        siteCategory === "All" ||
-        (siteCategory === "Blocked" ? site.isBlocked : site.category === siteCategory);
-      return matchesSearch && matchesCategory;
-    });
-  }, [sites, siteDebouncedQ, siteCategory]);
+    return sites
+      .filter((site) => {
+        const matchesSearch =
+          !needle ||
+          site.domain.toLowerCase().includes(needle) ||
+          site.displayName.toLowerCase().includes(needle);
+        const matchesCategory =
+          siteCategory === "All" ||
+          (siteCategory === "Blocked" ? site.isBlocked : site.category === siteCategory);
+        return matchesSearch && matchesCategory;
+      })
+      .sort(
+        (a, b) =>
+          Number(b.isBlocked) - Number(a.isBlocked) ||
+          (siteMinutes.get(normalizeSiteKey(b.domain)) || 0) -
+            (siteMinutes.get(normalizeSiteKey(a.domain)) || 0) ||
+          (a.displayName || a.domain)
+            .toLowerCase()
+            .localeCompare((b.displayName || b.domain).toLowerCase()) ||
+          a.domain.localeCompare(b.domain),
+      );
+  }, [sites, siteDebouncedQ, siteCategory, siteMinutes]);
 
   const blockedAppCount = useMemo(
     () => appRows.filter((row) => row.isBlocked).length,
@@ -5566,6 +5679,23 @@ const BoundariesPage = memo(function BoundariesPage({
       : "Not on this device";
   }
 
+  // Groups order mirrors apps/sites: fully-blocked first, then mixed, then
+  // unblocked; within a tier, most tracked seconds first, then name.
+  const sortedGroups = [...groups].sort((a, b) => {
+    const rank = (group: TargetGroup) => {
+      const state = groupBlockState(group);
+      return state.allBlocked ? 0 : state.mixed ? 1 : 2;
+    };
+    const seconds = (group: TargetGroup) =>
+      Number(groupSummaryById.get(group.groupId)?.trackedSeconds) || 0;
+    return (
+      rank(a) - rank(b) ||
+      seconds(b) - seconds(a) ||
+      a.name.toLowerCase().localeCompare(b.name.toLowerCase()) ||
+      a.groupId.localeCompare(b.groupId)
+    );
+  });
+
   return (
     <div className="page">
       <header className="page-header">
@@ -5805,8 +5935,9 @@ const BoundariesPage = memo(function BoundariesPage({
 
           {groups.length ? (
             <div className="boundary-list boundary-group-list">
-              {groups.map((group) => {
+              {sortedGroups.map((group) => {
                 const { allBlocked, mixed } = groupBlockState(group);
+                const firstMember = group.members?.[0];
                 return (
                   <article
                     className={`boundary-row boundary-group-row ${selectMode ? "selecting" : ""}`}
@@ -5820,14 +5951,34 @@ const BoundariesPage = memo(function BoundariesPage({
                       aria-label={`Open ${group.name} details`}
                       onClick={() => setDetailGroupId(group.groupId)}
                     >
-                      <span className="letter-icon">
-                        {group.name.charAt(0).toUpperCase()}
-                      </span>
+                      <TargetIcon
+                        kind={
+                          firstMember?.targetKind === "website"
+                            ? "website"
+                            : "app"
+                        }
+                        iconKey={
+                          firstMember
+                            ? targetKeyFor(
+                                firstMember.targetKind,
+                                firstMember.targetKey,
+                              )
+                            : ""
+                        }
+                        label={firstMember?.targetLabel || group.name}
+                      />
                       <span className="boundary-group-row-copy">
                         <strong>{group.name}</strong>
                         <p>{`Includes ${group.members.length}`}</p>
                       </span>
                     </button>
+                    <span className="boundary-row-usage">
+                      {fmt(
+                        Number(
+                          groupSummaryById.get(group.groupId)?.trackedSeconds,
+                        ) || 0,
+                      )}
+                    </span>
                     <button
                       type="button"
                       className={
@@ -6172,12 +6323,16 @@ const BoundariesPage = memo(function BoundariesPage({
                 const tracked = trackedSecondsByMember.get(memberKeyOf(member));
                 return (
                   <div className="group-detail-member" key={memberKeyOf(member)}>
-                    <span className="letter-icon" aria-hidden="true">
-                      <Icon
-                        name={member.targetKind === "website" ? "globe" : "monitor"}
-                        size={14}
-                      />
-                    </span>
+                    <TargetIcon
+                      kind={
+                        member.targetKind === "website" ? "website" : "app"
+                      }
+                      iconKey={targetKeyFor(
+                        member.targetKind,
+                        member.targetKey,
+                      )}
+                      label={member.targetLabel}
+                    />
                     <span className="group-detail-member-main">
                       <strong>{member.targetLabel}</strong>
                       <small>

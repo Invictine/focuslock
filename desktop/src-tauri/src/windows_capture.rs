@@ -96,9 +96,13 @@ mod platform {
     use super::*;
     use std::{cell::RefCell, collections::BTreeMap, path::Path};
     use windows::{
-        core::{BOOL, PWSTR},
+        core::{BOOL, PCWSTR, PWSTR},
         Win32::{
             Foundation::{CloseHandle, HWND, LPARAM, RECT},
+            Graphics::Gdi::{
+                CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP,
+                BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, HGDIOBJ,
+            },
             System::{
                 Com::{
                     CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
@@ -118,12 +122,13 @@ mod platform {
                     keybd_event, GetLastInputInfo, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, LASTINPUTINFO,
                     VK_MENU,
                 },
+                Shell::ExtractIconExW,
                 WindowsAndMessaging::{
-                    EnumWindows, GetForegroundWindow, GetWindowRect, GetWindowTextLengthW,
-                    GetWindowTextW, GetWindowThreadProcessId, IsWindow, IsWindowVisible,
-                    IsIconic, PostMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_TOPMOST,
-                    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_MINIMIZE,
-                    SW_SHOWNOACTIVATE, WM_CLOSE,
+                    DestroyIcon, EnumWindows, GetForegroundWindow, GetIconInfo, GetWindowRect,
+                    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsWindow,
+                    IsWindowVisible, IsIconic, PostMessageW, SetForegroundWindow, SetWindowPos,
+                    ShowWindow, HICON, HWND_TOPMOST, ICONINFO, SWP_NOACTIVATE, SWP_NOMOVE,
+                    SWP_NOSIZE, SWP_SHOWWINDOW, SW_MINIMIZE, SW_SHOWNOACTIVATE, WM_CLOSE,
                 },
             },
         },
@@ -511,6 +516,196 @@ mod platform {
             Ok(None)
         }
     }
+
+    /// Resolve `app_id` (an executable basename such as "chrome.exe") against
+    /// the currently running windows and return the executable's icon as a
+    /// BMP data URL. Any failure yields `None` — callers render a letter.
+    pub fn app_icon_data_url(app_id: &str) -> Option<String> {
+        let wanted = app_id.trim().to_ascii_lowercase();
+        if wanted.is_empty() {
+            return None;
+        }
+        let exe_path = get_running_windows().ok()?.into_iter().find_map(|app| {
+            let by_basename = app
+                .executable_path
+                .as_deref()
+                .and_then(|path| Path::new(path).file_name()?.to_str())
+                .map(|name| name.to_ascii_lowercase() == wanted)
+                .unwrap_or(false);
+            if by_basename || app.app_id == wanted {
+                app.executable_path
+            } else {
+                None
+            }
+        })?;
+        extract_icon_data_url(&exe_path)
+    }
+
+    fn extract_icon_data_url(exe_path: &str) -> Option<String> {
+        unsafe {
+            let wide: Vec<u16> = exe_path
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
+            let mut hicon = HICON(std::ptr::null_mut());
+            let extracted = ExtractIconExW(
+                PCWSTR(wide.as_ptr()),
+                0,
+                Some(&mut hicon as *mut HICON),
+                None,
+                1,
+            );
+            if extracted == 0 || hicon.0.is_null() {
+                return None;
+            }
+            let data_url = icon_to_bmp_data_url(hicon);
+            let _ = DestroyIcon(hicon);
+            data_url
+        }
+    }
+
+    /// Convert an HICON to a 32bpp BMP data URL. The color bitmap supplies
+    /// BGRA pixels; the 1bpp mask supplies transparency for legacy icons
+    /// whose alpha byte is zero even where they are opaque (those pixels
+    /// become fully opaque unless the mask clears them).
+    unsafe fn icon_to_bmp_data_url(hicon: HICON) -> Option<String> {
+        unsafe {
+            let mut info = ICONINFO::default();
+            if GetIconInfo(hicon, &mut info).is_err() {
+                return None;
+            }
+            let hbm_color = info.hbmColor;
+            let hbm_mask = info.hbmMask;
+            let mut pixels: Option<(i32, i32, Vec<u8>)> = None;
+            let mut bitmap = BITMAP::default();
+            let object_bytes = if hbm_color.0.is_null() {
+                0
+            } else {
+                GetObjectW(
+                    HGDIOBJ(hbm_color.0),
+                    std::mem::size_of::<BITMAP>() as i32,
+                    Some(&mut bitmap as *mut BITMAP as *mut std::ffi::c_void),
+                )
+            };
+            let fix_alpha = |bits: &mut [u8]| {
+                for pixel in bits.chunks_exact_mut(4) {
+                    if pixel[3] == 0 {
+                        pixel[3] = 255;
+                    }
+                }
+            };
+            if object_bytes > 0
+                && bitmap.bmWidth > 0
+                && bitmap.bmHeight > 0
+                && bitmap.bmWidth <= 256
+                && bitmap.bmHeight <= 256
+            {
+                let width = bitmap.bmWidth;
+                let height = bitmap.bmHeight;
+                let dc = CreateCompatibleDC(None);
+                if !dc.0.is_null() {
+                    let mut color_info = BITMAPINFO::default();
+                    color_info.bmiHeader.biSize =
+                        std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+                    color_info.bmiHeader.biWidth = width;
+                    color_info.bmiHeader.biHeight = -height;
+                    color_info.bmiHeader.biPlanes = 1;
+                    color_info.bmiHeader.biBitCount = 32;
+                    let mut color_bits =
+                        vec![0u8; width as usize * height as usize * 4];
+                    let rows = GetDIBits(
+                        dc,
+                        hbm_color,
+                        0,
+                        height as u32,
+                        Some(color_bits.as_mut_ptr() as *mut std::ffi::c_void),
+                        &mut color_info,
+                        DIB_RGB_COLORS,
+                    );
+                    if rows > 0 {
+                        let mut mask_applied = false;
+                        if !hbm_mask.0.is_null() {
+                            let stride = ((width as usize + 31) / 32) * 4;
+                            let mut mask_info = BITMAPINFO::default();
+                            mask_info.bmiHeader.biSize =
+                                std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+                            mask_info.bmiHeader.biWidth = width;
+                            mask_info.bmiHeader.biHeight = -height;
+                            mask_info.bmiHeader.biPlanes = 1;
+                            mask_info.bmiHeader.biBitCount = 1;
+                            let mut mask_bits =
+                                vec![0u8; stride * height as usize];
+                            let mask_rows = GetDIBits(
+                                dc,
+                                hbm_mask,
+                                0,
+                                height as u32,
+                                Some(
+                                    mask_bits.as_mut_ptr() as *mut std::ffi::c_void,
+                                ),
+                                &mut mask_info,
+                                DIB_RGB_COLORS,
+                            );
+                            if mask_rows > 0 {
+                                for y in 0..height as usize {
+                                    for x in 0..width as usize {
+                                        let masked = (mask_bits[y * stride + x / 8]
+                                            >> (7 - (x % 8)))
+                                            & 1
+                                            == 1;
+                                        let idx = (y * width as usize + x) * 4;
+                                        if masked {
+                                            color_bits[idx] = 0;
+                                            color_bits[idx + 1] = 0;
+                                            color_bits[idx + 2] = 0;
+                                            color_bits[idx + 3] = 0;
+                                        } else if color_bits[idx + 3] == 0 {
+                                            color_bits[idx + 3] = 255;
+                                        }
+                                    }
+                                }
+                                mask_applied = true;
+                            }
+                        }
+                        if !mask_applied {
+                            fix_alpha(&mut color_bits);
+                        }
+                        pixels = Some((width, height, color_bits));
+                    }
+                    let _ = DeleteDC(dc);
+                }
+            }
+            if !hbm_color.0.is_null() {
+                let _ = DeleteObject(HGDIOBJ(hbm_color.0));
+            }
+            if !hbm_mask.0.is_null() {
+                let _ = DeleteObject(HGDIOBJ(hbm_mask.0));
+            }
+            let (width, height, color_bits) = pixels?;
+            let mut bmp = Vec::with_capacity(54 + color_bits.len());
+            bmp.extend_from_slice(b"BM");
+            bmp.extend_from_slice(&(54u32 + color_bits.len() as u32).to_le_bytes());
+            bmp.extend_from_slice(&0u32.to_le_bytes());
+            bmp.extend_from_slice(&54u32.to_le_bytes());
+            bmp.extend_from_slice(&40u32.to_le_bytes());
+            bmp.extend_from_slice(&width.to_le_bytes());
+            bmp.extend_from_slice(&(-height).to_le_bytes());
+            bmp.extend_from_slice(&1u16.to_le_bytes());
+            bmp.extend_from_slice(&32u16.to_le_bytes());
+            bmp.extend_from_slice(&0u32.to_le_bytes());
+            bmp.extend_from_slice(&(color_bits.len() as u32).to_le_bytes());
+            bmp.extend_from_slice(&0u32.to_le_bytes());
+            bmp.extend_from_slice(&0u32.to_le_bytes());
+            bmp.extend_from_slice(&0u32.to_le_bytes());
+            bmp.extend_from_slice(&0u32.to_le_bytes());
+            bmp.extend_from_slice(&color_bits);
+            use base64::Engine as _;
+            Some(format!(
+                "data:image/bmp;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(&bmp)
+            ))
+        }
+    }
 }
 
 #[cfg(not(windows))]
@@ -548,11 +743,15 @@ mod platform {
     pub fn get_running_windows() -> Result<Vec<RunningApp>, String> {
         Ok(Vec::new())
     }
+    pub fn app_icon_data_url(_: &str) -> Option<String> {
+        None
+    }
 }
 pub use platform::{
-    browser_window_identity, capture_foreground, focus_window, foreground_window,
-    get_browser_windows, get_running_windows, idle_millis, minimize_foreground, minimize_window,
-    request_browser_window_close, show_nonactivating_topmost, window_rect,
+    app_icon_data_url, browser_window_identity, capture_foreground, focus_window,
+    foreground_window, get_browser_windows, get_running_windows, idle_millis,
+    minimize_foreground, minimize_window, request_browser_window_close,
+    show_nonactivating_topmost, window_rect,
 };
 
 #[cfg(test)]
