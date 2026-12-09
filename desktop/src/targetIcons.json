@@ -1,0 +1,3182 @@
+{
+  "version": 1,
+  "generatedBy": "scripts/fetch-target-icons.mjs",
+  "icons": {
+    "youtube.svg": {
+      "slug": "youtube",
+      "label": "YouTube",
+      "source": "simpleicons:youtube",
+      "names": [
+        "youtube"
+      ],
+      "domains": [
+        "youtube.com",
+        "youtu.be",
+        "m.youtube.com"
+      ],
+      "packages": [
+        "com.google.android.youtube",
+        "app.revanced.android.youtube",
+        "com.vanced.android.youtube"
+      ],
+      "tokens": [
+        "youtube"
+      ]
+    },
+    "reddit.svg": {
+      "slug": "reddit",
+      "label": "Reddit",
+      "source": "simpleicons:reddit",
+      "names": [
+        "reddit",
+        "old reddit"
+      ],
+      "domains": [
+        "reddit.com",
+        "old.reddit.com"
+      ],
+      "packages": [
+        "com.reddit.frontpage"
+      ],
+      "tokens": [
+        "reddit"
+      ]
+    },
+    "tiktok.svg": {
+      "slug": "tiktok",
+      "label": "TikTok",
+      "source": "simpleicons:tiktok",
+      "names": [
+        "tiktok",
+        "musical.ly",
+        "musically"
+      ],
+      "domains": [
+        "tiktok.com",
+        "musical.ly"
+      ],
+      "packages": [
+        "com.zhiliaoapp.musically",
+        "com.ss.android.ugc.trill"
+      ],
+      "tokens": [
+        "tiktok",
+        "musically"
+      ]
+    },
+    "x.svg": {
+      "slug": "x",
+      "label": "X",
+      "source": "simpleicons:x",
+      "names": [
+        "x",
+        "twitter",
+        "x (twitter)"
+      ],
+      "domains": [
+        "x.com",
+        "twitter.com"
+      ],
+      "packages": [
+        "com.twitter.android"
+      ],
+      "tokens": [
+        "twitter"
+      ]
+    },
+    "instagram.svg": {
+      "slug": "instagram",
+      "label": "Instagram",
+      "source": "simpleicons:instagram",
+      "names": [
+        "instagram"
+      ],
+      "domains": [
+        "instagram.com"
+      ],
+      "packages": [
+        "com.instagram.android"
+      ],
+      "tokens": [
+        "instagram"
+      ]
+    },
+    "facebook.svg": {
+      "slug": "facebook",
+      "label": "Facebook",
+      "source": "simpleicons:facebook",
+      "names": [
+        "facebook",
+        "fb"
+      ],
+      "domains": [
+        "facebook.com",
+        "fb.com"
+      ],
+      "packages": [
+        "com.facebook.katana"
+      ],
+      "tokens": [
+        "facebook"
+      ]
+    },
+    "messenger.svg": {
+      "slug": "messenger",
+      "label": "Messenger",
+      "source": "simpleicons:messenger",
+      "names": [
+        "messenger",
+        "facebook messenger"
+      ],
+      "domains": [
+        "messenger.com",
+        "m.me"
+      ],
+      "packages": [
+        "com.facebook.orca"
+      ],
+      "tokens": [
+        "messenger"
+      ]
+    },
+    "discord.svg": {
+      "slug": "discord",
+      "label": "Discord",
+      "source": "simpleicons:discord",
+      "names": [
+        "discord"
+      ],
+      "domains": [
+        "discord.com",
+        "discord.gg"
+      ],
+      "packages": [
+        "com.discord"
+      ],
+      "tokens": [
+        "discord"
+      ]
+    },
+    "telegram.svg": {
+      "slug": "telegram",
+      "label": "Telegram",
+      "source": "simpleicons:telegram",
+      "names": [
+        "telegram",
+        "telegram desktop"
+      ],
+      "domains": [
+        "telegram.org",
+        "t.me"
+      ],
+      "packages": [
+        "org.telegram.messenger"
+      ],
+      "tokens": [
+        "telegram"
+      ]
+    },
+    "whatsapp.svg": {
+      "slug": "whatsapp",
+      "label": "WhatsApp",
+      "source": "simpleicons:whatsapp",
+      "names": [
+        "whatsapp"
+      ],
+      "domains": [
+        "whatsapp.com"
+      ],
+      "packages": [
+        "com.whatsapp"
+      ],
+      "tokens": [
+        "whatsapp"
+      ]
+    },
+    "signal.svg": {
+      "slug": "signal",
+      "label": "Signal",
+      "source": "simpleicons:signal",
+      "names": [
+        "signal",
+        "signal messenger"
+      ],
+      "domains": [
+        "signal.org"
+      ],
+      "packages": [
+        "org.thoughtcrime.securesms"
+      ],
+      "tokens": [
+        "signal"
+      ]
+    },
+    "snapchat.svg": {
+      "slug": "snapchat",
+      "label": "Snapchat",
+      "source": "simpleicons:snapchat",
+      "names": [
+        "snapchat"
+      ],
+      "domains": [
+        "snapchat.com"
+      ],
+      "packages": [
+        "com.snapchat.android"
+      ],
+      "tokens": [
+        "snapchat"
+      ]
+    },
+    "pinterest.svg": {
+      "slug": "pinterest",
+      "label": "Pinterest",
+      "source": "simpleicons:pinterest",
+      "names": [
+        "pinterest"
+      ],
+      "domains": [
+        "pinterest.com",
+        "pinterest.in"
+      ],
+      "packages": [
+        "com.pinterest"
+      ],
+      "tokens": [
+        "pinterest"
+      ]
+    },
+    "linkedin.png": {
+      "slug": "linkedin",
+      "label": "LinkedIn",
+      "source": "favicon:linkedin.com",
+      "names": [
+        "linkedin"
+      ],
+      "domains": [
+        "linkedin.com"
+      ],
+      "packages": [
+        "com.linkedin.android"
+      ],
+      "tokens": [
+        "linkedin"
+      ]
+    },
+    "threads.svg": {
+      "slug": "threads",
+      "label": "Threads",
+      "source": "simpleicons:threads",
+      "names": [
+        "threads",
+        "threads by instagram"
+      ],
+      "domains": [
+        "threads.net"
+      ],
+      "packages": [
+        "com.instagram.barcelona"
+      ],
+      "tokens": [
+        "threads"
+      ]
+    },
+    "tumblr.svg": {
+      "slug": "tumblr",
+      "label": "Tumblr",
+      "source": "simpleicons:tumblr",
+      "names": [
+        "tumblr"
+      ],
+      "domains": [
+        "tumblr.com"
+      ],
+      "packages": [
+        "com.tumblr"
+      ],
+      "tokens": [
+        "tumblr"
+      ]
+    },
+    "bluesky.svg": {
+      "slug": "bluesky",
+      "label": "Bluesky",
+      "source": "simpleicons:bluesky",
+      "names": [
+        "bluesky",
+        "bluesky social"
+      ],
+      "domains": [
+        "bsky.app"
+      ],
+      "packages": [
+        "social.greenglas.app",
+        "app.bsky.app"
+      ],
+      "tokens": [
+        "bluesky"
+      ]
+    },
+    "mastodon.svg": {
+      "slug": "mastodon",
+      "label": "Mastodon",
+      "source": "simpleicons:mastodon",
+      "names": [
+        "mastodon"
+      ],
+      "domains": [
+        "mastodon.social"
+      ],
+      "packages": [
+        "org.joinmastodon.android"
+      ],
+      "tokens": [
+        "mastodon"
+      ]
+    },
+    "twitch.svg": {
+      "slug": "twitch",
+      "label": "Twitch",
+      "source": "simpleicons:twitch",
+      "names": [
+        "twitch"
+      ],
+      "domains": [
+        "twitch.tv"
+      ],
+      "packages": [
+        "tv.twitch.android.app"
+      ],
+      "tokens": [
+        "twitch"
+      ]
+    },
+    "kick.svg": {
+      "slug": "kick",
+      "label": "Kick",
+      "source": "simpleicons:kick",
+      "names": [
+        "kick"
+      ],
+      "domains": [
+        "kick.com"
+      ],
+      "packages": [
+        "com.kick"
+      ],
+      "tokens": [
+        "kick"
+      ]
+    },
+    "wechat.svg": {
+      "slug": "wechat",
+      "label": "WeChat",
+      "source": "simpleicons:wechat",
+      "names": [
+        "wechat"
+      ],
+      "domains": [
+        "weixin.qq.com"
+      ],
+      "packages": [
+        "com.tencent.mm"
+      ],
+      "tokens": [
+        "wechat"
+      ]
+    },
+    "beeper.png": {
+      "slug": "beeper",
+      "label": "Beeper",
+      "source": "favicon:beeper.com",
+      "names": [
+        "beeper"
+      ],
+      "domains": [
+        "beeper.com"
+      ],
+      "packages": [
+        "com.beeper.app"
+      ],
+      "tokens": [
+        "beeper"
+      ]
+    },
+    "spotify.svg": {
+      "slug": "spotify",
+      "label": "Spotify",
+      "source": "simpleicons:spotify",
+      "names": [
+        "spotify"
+      ],
+      "domains": [
+        "spotify.com",
+        "open.spotify.com"
+      ],
+      "packages": [
+        "com.spotify.music"
+      ],
+      "tokens": [
+        "spotify"
+      ]
+    },
+    "youtubemusic.svg": {
+      "slug": "youtubemusic",
+      "label": "YouTube Music",
+      "source": "simpleicons:youtubemusic",
+      "names": [
+        "youtube music",
+        "yt music"
+      ],
+      "domains": [
+        "music.youtube.com"
+      ],
+      "packages": [
+        "com.google.android.apps.youtube.music"
+      ],
+      "tokens": [
+        "youtubemusic"
+      ]
+    },
+    "soundcloud.svg": {
+      "slug": "soundcloud",
+      "label": "SoundCloud",
+      "source": "simpleicons:soundcloud",
+      "names": [
+        "soundcloud"
+      ],
+      "domains": [
+        "soundcloud.com"
+      ],
+      "packages": [
+        "com.soundcloud.android"
+      ],
+      "tokens": [
+        "soundcloud"
+      ]
+    },
+    "applemusic.svg": {
+      "slug": "applemusic",
+      "label": "Apple Music",
+      "source": "simpleicons:applemusic",
+      "names": [
+        "apple music"
+      ],
+      "domains": [
+        "music.apple.com"
+      ],
+      "packages": [
+        "com.apple.android.music"
+      ],
+      "tokens": [
+        "applemusic"
+      ]
+    },
+    "netflix.svg": {
+      "slug": "netflix",
+      "label": "Netflix",
+      "source": "simpleicons:netflix",
+      "names": [
+        "netflix"
+      ],
+      "domains": [
+        "netflix.com"
+      ],
+      "packages": [
+        "com.netflix.mediaclient"
+      ],
+      "tokens": [
+        "netflix"
+      ]
+    },
+    "disneyplus.png": {
+      "slug": "disneyplus",
+      "label": "Disney+",
+      "source": "favicon:disneyplus.com",
+      "names": [
+        "disney+",
+        "disney plus"
+      ],
+      "domains": [
+        "disneyplus.com"
+      ],
+      "packages": [
+        "com.disney.disneyplus"
+      ],
+      "tokens": [
+        "disneyplus"
+      ]
+    },
+    "primevideo.png": {
+      "slug": "primevideo",
+      "label": "Prime Video",
+      "source": "favicon:primevideo.com",
+      "names": [
+        "prime video",
+        "amazon prime video"
+      ],
+      "domains": [
+        "primevideo.com"
+      ],
+      "packages": [
+        "com.amazon.avod.thirdpartyclient"
+      ],
+      "tokens": [
+        "primevideo"
+      ]
+    },
+    "hotstar.png": {
+      "slug": "hotstar",
+      "label": "JioHotstar",
+      "source": "favicon:hotstar.com",
+      "names": [
+        "hotstar",
+        "disney+ hotstar",
+        "jiohotstar"
+      ],
+      "domains": [
+        "hotstar.com",
+        "jiohotstar.com"
+      ],
+      "packages": [
+        "in.startv.hotstar",
+        "com.jio.hotstar"
+      ],
+      "tokens": [
+        "hotstar",
+        "jiohotstar"
+      ]
+    },
+    "hulu.png": {
+      "slug": "hulu",
+      "label": "Hulu",
+      "source": "favicon:hulu.com",
+      "names": [
+        "hulu"
+      ],
+      "domains": [
+        "hulu.com"
+      ],
+      "packages": [
+        "com.hulu.plus"
+      ],
+      "tokens": [
+        "hulu"
+      ]
+    },
+    "hbomax.svg": {
+      "slug": "hbomax",
+      "label": "Max",
+      "source": "simpleicons:hbomax",
+      "names": [
+        "max",
+        "hbo max",
+        "hbomax"
+      ],
+      "domains": [
+        "max.com",
+        "hbomax.com"
+      ],
+      "packages": [
+        "com.hbo.hbonow",
+        "com.wbd.hbomax"
+      ],
+      "tokens": [
+        "hbomax"
+      ]
+    },
+    "paramountplus.svg": {
+      "slug": "paramountplus",
+      "label": "Paramount+",
+      "source": "simpleicons:paramountplus",
+      "names": [
+        "paramount+",
+        "paramount plus"
+      ],
+      "domains": [
+        "paramountplus.com"
+      ],
+      "packages": [
+        "com.cbs.ott.mountainview"
+      ],
+      "tokens": [
+        "paramountplus"
+      ]
+    },
+    "appletv.svg": {
+      "slug": "appletv",
+      "label": "Apple TV",
+      "source": "simpleicons:appletv",
+      "names": [
+        "apple tv",
+        "apple tv+"
+      ],
+      "domains": [
+        "tv.apple.com"
+      ],
+      "packages": [
+        "com.apple.atve.androidtv.appletv"
+      ],
+      "tokens": [
+        "appletv"
+      ]
+    },
+    "vimeo.svg": {
+      "slug": "vimeo",
+      "label": "Vimeo",
+      "source": "simpleicons:vimeo",
+      "names": [
+        "vimeo"
+      ],
+      "domains": [
+        "vimeo.com"
+      ],
+      "packages": [
+        "com.vimeo.android.videoapp"
+      ],
+      "tokens": [
+        "vimeo"
+      ]
+    },
+    "vlcmediaplayer.svg": {
+      "slug": "vlcmediaplayer",
+      "label": "VLC",
+      "source": "simpleicons:vlcmediaplayer",
+      "names": [
+        "vlc",
+        "vlc media player"
+      ],
+      "domains": [
+        "videolan.org"
+      ],
+      "packages": [
+        "org.videolan.vlc"
+      ],
+      "tokens": [
+        "vlcmediaplayer"
+      ]
+    },
+    "chatgpt.png": {
+      "slug": "chatgpt",
+      "label": "ChatGPT",
+      "source": "favicon:chatgpt.com",
+      "names": [
+        "chatgpt",
+        "openai",
+        "openai chatgpt",
+        "chat gpt"
+      ],
+      "domains": [
+        "chatgpt.com",
+        "openai.com"
+      ],
+      "packages": [
+        "com.openai.chatgpt"
+      ],
+      "tokens": [
+        "chatgpt",
+        "openai"
+      ]
+    },
+    "claude.svg": {
+      "slug": "claude",
+      "label": "Claude",
+      "source": "simpleicons:claude",
+      "names": [
+        "claude",
+        "anthropic claude",
+        "anthropic"
+      ],
+      "domains": [
+        "claude.ai",
+        "anthropic.com"
+      ],
+      "packages": [
+        "com.anthropic.claude"
+      ],
+      "tokens": [
+        "claude",
+        "anthropic"
+      ]
+    },
+    "googlegemini.svg": {
+      "slug": "googlegemini",
+      "label": "Gemini",
+      "source": "simpleicons:googlegemini",
+      "names": [
+        "gemini",
+        "google gemini",
+        "bard"
+      ],
+      "domains": [
+        "gemini.google.com"
+      ],
+      "packages": [
+        "com.google.android.apps.bard"
+      ],
+      "tokens": [
+        "gemini"
+      ]
+    },
+    "perplexity.svg": {
+      "slug": "perplexity",
+      "label": "Perplexity",
+      "source": "simpleicons:perplexity",
+      "names": [
+        "perplexity"
+      ],
+      "domains": [
+        "perplexity.ai"
+      ],
+      "packages": [
+        "ai.perplexity.app.android"
+      ],
+      "tokens": [
+        "perplexity"
+      ]
+    },
+    "deepseek.svg": {
+      "slug": "deepseek",
+      "label": "DeepSeek",
+      "source": "simpleicons:deepseek",
+      "names": [
+        "deepseek"
+      ],
+      "domains": [
+        "deepseek.com"
+      ],
+      "packages": [
+        "com.deepseek.chat"
+      ],
+      "tokens": [
+        "deepseek"
+      ]
+    },
+    "githubcopilot.svg": {
+      "slug": "githubcopilot",
+      "label": "Copilot",
+      "source": "simpleicons:githubcopilot",
+      "names": [
+        "copilot",
+        "microsoft copilot",
+        "github copilot"
+      ],
+      "domains": [
+        "copilot.microsoft.com"
+      ],
+      "packages": [
+        "com.microsoft.copilot"
+      ],
+      "tokens": [
+        "copilot"
+      ]
+    },
+    "huggingface.svg": {
+      "slug": "huggingface",
+      "label": "Hugging Face",
+      "source": "simpleicons:huggingface",
+      "names": [
+        "hugging face",
+        "huggingface"
+      ],
+      "domains": [
+        "huggingface.co"
+      ],
+      "packages": [],
+      "tokens": [
+        "huggingface"
+      ]
+    },
+    "notebooklm.svg": {
+      "slug": "notebooklm",
+      "label": "NotebookLM",
+      "source": "simpleicons:notebooklm",
+      "names": [
+        "notebooklm"
+      ],
+      "domains": [
+        "notebooklm.google.com"
+      ],
+      "packages": [],
+      "tokens": [
+        "notebooklm"
+      ]
+    },
+    "antigravity.png": {
+      "slug": "antigravity",
+      "label": "Antigravity",
+      "source": "favicon:antigravity.google",
+      "names": [
+        "antigravity",
+        "google antigravity"
+      ],
+      "domains": [
+        "antigravity.google"
+      ],
+      "packages": [],
+      "tokens": [
+        "antigravity"
+      ]
+    },
+    "google.svg": {
+      "slug": "google",
+      "label": "Google",
+      "source": "simpleicons:google",
+      "names": [
+        "google",
+        "google search"
+      ],
+      "domains": [
+        "google.com"
+      ],
+      "packages": [
+        "com.google.android.googlequicksearchbox"
+      ],
+      "tokens": [
+        "google"
+      ]
+    },
+    "gmail.svg": {
+      "slug": "gmail",
+      "label": "Gmail",
+      "source": "simpleicons:gmail",
+      "names": [
+        "gmail"
+      ],
+      "domains": [
+        "mail.google.com"
+      ],
+      "packages": [
+        "com.google.android.gm"
+      ],
+      "tokens": [
+        "gmail"
+      ]
+    },
+    "googlemaps.svg": {
+      "slug": "googlemaps",
+      "label": "Google Maps",
+      "source": "simpleicons:googlemaps",
+      "names": [
+        "google maps",
+        "maps"
+      ],
+      "domains": [
+        "maps.google.com"
+      ],
+      "packages": [
+        "com.google.android.apps.maps"
+      ],
+      "tokens": [
+        "googlemaps"
+      ]
+    },
+    "googleplay.svg": {
+      "slug": "googleplay",
+      "label": "Google Play",
+      "source": "simpleicons:googleplay",
+      "names": [
+        "google play",
+        "play store",
+        "google play store"
+      ],
+      "domains": [
+        "play.google.com"
+      ],
+      "packages": [
+        "com.android.vending"
+      ],
+      "tokens": [
+        "googleplay"
+      ]
+    },
+    "googledrive.svg": {
+      "slug": "googledrive",
+      "label": "Google Drive",
+      "source": "simpleicons:googledrive",
+      "names": [
+        "google drive",
+        "drive"
+      ],
+      "domains": [
+        "drive.google.com"
+      ],
+      "packages": [
+        "com.google.android.apps.docs"
+      ],
+      "tokens": [
+        "googledrive"
+      ]
+    },
+    "googlecalendar.svg": {
+      "slug": "googlecalendar",
+      "label": "Google Calendar",
+      "source": "simpleicons:googlecalendar",
+      "names": [
+        "google calendar",
+        "calendar"
+      ],
+      "domains": [
+        "calendar.google.com"
+      ],
+      "packages": [
+        "com.google.android.calendar"
+      ],
+      "tokens": [
+        "googlecalendar"
+      ]
+    },
+    "googlephotos.svg": {
+      "slug": "googlephotos",
+      "label": "Google Photos",
+      "source": "simpleicons:googlephotos",
+      "names": [
+        "google photos",
+        "photos"
+      ],
+      "domains": [
+        "photos.google.com"
+      ],
+      "packages": [
+        "com.google.android.apps.photos"
+      ],
+      "tokens": [
+        "googlephotos"
+      ]
+    },
+    "googledocs.svg": {
+      "slug": "googledocs",
+      "label": "Google Docs",
+      "source": "simpleicons:googledocs",
+      "names": [
+        "google docs",
+        "docs"
+      ],
+      "domains": [
+        "docs.google.com"
+      ],
+      "packages": [
+        "com.google.android.apps.docs.editors.docs"
+      ],
+      "tokens": [
+        "googledocs"
+      ]
+    },
+    "googlesheets.svg": {
+      "slug": "googlesheets",
+      "label": "Google Sheets",
+      "source": "simpleicons:googlesheets",
+      "names": [
+        "google sheets",
+        "sheets"
+      ],
+      "domains": [
+        "sheets.google.com"
+      ],
+      "packages": [
+        "com.google.android.apps.docs.editors.sheets"
+      ],
+      "tokens": [
+        "googlesheets"
+      ]
+    },
+    "googleslides.svg": {
+      "slug": "googleslides",
+      "label": "Google Slides",
+      "source": "simpleicons:googleslides",
+      "names": [
+        "google slides",
+        "slides"
+      ],
+      "domains": [
+        "slides.google.com"
+      ],
+      "packages": [
+        "com.google.android.apps.docs.editors.slides"
+      ],
+      "tokens": [
+        "googleslides"
+      ]
+    },
+    "googlemeet.svg": {
+      "slug": "googlemeet",
+      "label": "Google Meet",
+      "source": "simpleicons:googlemeet",
+      "names": [
+        "google meet",
+        "meet"
+      ],
+      "domains": [
+        "meet.google.com"
+      ],
+      "packages": [
+        "com.google.android.apps.meetings"
+      ],
+      "tokens": [
+        "googlemeet"
+      ]
+    },
+    "android.svg": {
+      "slug": "android",
+      "label": "Android",
+      "source": "simpleicons:android",
+      "names": [
+        "android"
+      ],
+      "domains": [
+        "android.com"
+      ],
+      "packages": [],
+      "tokens": []
+    },
+    "googlechrome.svg": {
+      "slug": "googlechrome",
+      "label": "Chrome",
+      "source": "simpleicons:googlechrome",
+      "names": [
+        "chrome",
+        "google chrome"
+      ],
+      "domains": [
+        "chrome.google.com"
+      ],
+      "packages": [
+        "com.android.chrome"
+      ],
+      "tokens": [
+        "googlechrome",
+        "chrome"
+      ]
+    },
+    "microsoftedge.png": {
+      "slug": "microsoftedge",
+      "label": "Edge",
+      "source": "favicon:microsoft.com",
+      "names": [
+        "edge",
+        "microsoft edge",
+        "msedge"
+      ],
+      "domains": [
+        "edge.microsoft.com"
+      ],
+      "packages": [
+        "com.microsoft.emmx"
+      ],
+      "tokens": [
+        "microsoftedge",
+        "msedge"
+      ]
+    },
+    "firefox.svg": {
+      "slug": "firefox",
+      "label": "Firefox",
+      "source": "simpleicons:firefox",
+      "names": [
+        "firefox",
+        "mozilla firefox"
+      ],
+      "domains": [
+        "mozilla.org",
+        "firefox.com"
+      ],
+      "packages": [
+        "org.mozilla.firefox"
+      ],
+      "tokens": [
+        "firefox"
+      ]
+    },
+    "opera.svg": {
+      "slug": "opera",
+      "label": "Opera",
+      "source": "simpleicons:opera",
+      "names": [
+        "opera",
+        "opera browser"
+      ],
+      "domains": [
+        "opera.com"
+      ],
+      "packages": [
+        "com.opera.browser"
+      ],
+      "tokens": [
+        "opera"
+      ]
+    },
+    "brave.svg": {
+      "slug": "brave",
+      "label": "Brave",
+      "source": "simpleicons:brave",
+      "names": [
+        "brave",
+        "brave browser"
+      ],
+      "domains": [
+        "brave.com"
+      ],
+      "packages": [
+        "com.brave.browser"
+      ],
+      "tokens": [
+        "brave"
+      ]
+    },
+    "vivaldi.svg": {
+      "slug": "vivaldi",
+      "label": "Vivaldi",
+      "source": "simpleicons:vivaldi",
+      "names": [
+        "vivaldi"
+      ],
+      "domains": [
+        "vivaldi.com"
+      ],
+      "packages": [
+        "com.vivaldi.browser"
+      ],
+      "tokens": [
+        "vivaldi"
+      ]
+    },
+    "torbrowser.svg": {
+      "slug": "torbrowser",
+      "label": "Tor Browser",
+      "source": "simpleicons:torproject",
+      "names": [
+        "tor browser",
+        "tor"
+      ],
+      "domains": [
+        "torproject.org"
+      ],
+      "packages": [
+        "org.torproject.torbrowser"
+      ],
+      "tokens": [
+        "torbrowser"
+      ]
+    },
+    "safari.svg": {
+      "slug": "safari",
+      "label": "Safari",
+      "source": "simpleicons:safari",
+      "names": [
+        "safari"
+      ],
+      "domains": [],
+      "packages": [],
+      "tokens": [
+        "safari"
+      ]
+    },
+    "microsoft.png": {
+      "slug": "microsoft",
+      "label": "Microsoft",
+      "source": "favicon:microsoft.com",
+      "names": [
+        "microsoft"
+      ],
+      "domains": [
+        "microsoft.com"
+      ],
+      "packages": [],
+      "tokens": [
+        "microsoft"
+      ]
+    },
+    "microsoftteams.png": {
+      "slug": "microsoftteams",
+      "label": "Teams",
+      "source": "favicon:teams.microsoft.com",
+      "names": [
+        "teams",
+        "microsoft teams"
+      ],
+      "domains": [
+        "teams.microsoft.com"
+      ],
+      "packages": [
+        "com.microsoft.teams"
+      ],
+      "tokens": [
+        "microsoftteams"
+      ]
+    },
+    "microsoftoutlook.jpg": {
+      "slug": "microsoftoutlook",
+      "label": "Outlook",
+      "source": "favicon:outlook.live.com",
+      "names": [
+        "outlook",
+        "microsoft outlook"
+      ],
+      "domains": [
+        "outlook.live.com",
+        "outlook.office.com"
+      ],
+      "packages": [
+        "com.microsoft.office.outlook"
+      ],
+      "tokens": [
+        "outlook"
+      ]
+    },
+    "microsoftword.png": {
+      "slug": "microsoftword",
+      "label": "Word",
+      "source": "favicon:microsoft.com",
+      "names": [
+        "word",
+        "microsoft word"
+      ],
+      "domains": [
+        "word.microsoft.com"
+      ],
+      "packages": [
+        "com.microsoft.office.word"
+      ],
+      "tokens": [
+        "microsoftword"
+      ]
+    },
+    "microsoftexcel.png": {
+      "slug": "microsoftexcel",
+      "label": "Excel",
+      "source": "favicon:microsoft.com",
+      "names": [
+        "excel",
+        "microsoft excel"
+      ],
+      "domains": [
+        "excel.microsoft.com"
+      ],
+      "packages": [
+        "com.microsoft.office.excel"
+      ],
+      "tokens": [
+        "microsoftexcel"
+      ]
+    },
+    "microsoftpowerpoint.png": {
+      "slug": "microsoftpowerpoint",
+      "label": "PowerPoint",
+      "source": "favicon:microsoft.com",
+      "names": [
+        "powerpoint",
+        "microsoft powerpoint"
+      ],
+      "domains": [
+        "powerpoint.microsoft.com"
+      ],
+      "packages": [
+        "com.microsoft.office.powerpoint"
+      ],
+      "tokens": [
+        "microsoftpowerpoint"
+      ]
+    },
+    "microsoftonedrive.png": {
+      "slug": "microsoftonedrive",
+      "label": "OneDrive",
+      "source": "favicon:onedrive.live.com",
+      "names": [
+        "onedrive",
+        "microsoft onedrive"
+      ],
+      "domains": [
+        "onedrive.live.com"
+      ],
+      "packages": [
+        "com.microsoft.skydrive"
+      ],
+      "tokens": [
+        "onedrive"
+      ]
+    },
+    "skype.png": {
+      "slug": "skype",
+      "label": "Skype",
+      "source": "favicon:skype.com",
+      "names": [
+        "skype"
+      ],
+      "domains": [
+        "skype.com"
+      ],
+      "packages": [
+        "com.skype.raider"
+      ],
+      "tokens": [
+        "skype"
+      ]
+    },
+    "microsoftbing.png": {
+      "slug": "microsoftbing",
+      "label": "Bing",
+      "source": "favicon:bing.com",
+      "names": [
+        "bing",
+        "microsoft bing"
+      ],
+      "domains": [
+        "bing.com"
+      ],
+      "packages": [
+        "com.microsoft.bing"
+      ],
+      "tokens": [
+        "bing"
+      ]
+    },
+    "xbox.png": {
+      "slug": "xbox",
+      "label": "Xbox",
+      "source": "favicon:xbox.com",
+      "names": [
+        "xbox"
+      ],
+      "domains": [
+        "xbox.com"
+      ],
+      "packages": [
+        "com.microsoft.xboxapp"
+      ],
+      "tokens": [
+        "xbox"
+      ]
+    },
+    "apple.svg": {
+      "slug": "apple",
+      "label": "Apple",
+      "source": "simpleicons:apple",
+      "names": [
+        "apple"
+      ],
+      "domains": [
+        "apple.com"
+      ],
+      "packages": [],
+      "tokens": [
+        "apple"
+      ]
+    },
+    "icloud.svg": {
+      "slug": "icloud",
+      "label": "iCloud",
+      "source": "simpleicons:icloud",
+      "names": [
+        "icloud"
+      ],
+      "domains": [
+        "icloud.com"
+      ],
+      "packages": [],
+      "tokens": [
+        "icloud"
+      ]
+    },
+    "appstore.svg": {
+      "slug": "appstore",
+      "label": "App Store",
+      "source": "simpleicons:appstore",
+      "names": [
+        "app store"
+      ],
+      "domains": [
+        "apps.apple.com"
+      ],
+      "packages": [
+        "com.apple.appstore"
+      ],
+      "tokens": [
+        "appstore"
+      ]
+    },
+    "github.svg": {
+      "slug": "github",
+      "label": "GitHub",
+      "source": "simpleicons:github",
+      "names": [
+        "github"
+      ],
+      "domains": [
+        "github.com"
+      ],
+      "packages": [
+        "com.github.android"
+      ],
+      "tokens": [
+        "github"
+      ]
+    },
+    "gitlab.svg": {
+      "slug": "gitlab",
+      "label": "GitLab",
+      "source": "simpleicons:gitlab",
+      "names": [
+        "gitlab"
+      ],
+      "domains": [
+        "gitlab.com"
+      ],
+      "packages": [],
+      "tokens": [
+        "gitlab"
+      ]
+    },
+    "bitbucket.svg": {
+      "slug": "bitbucket",
+      "label": "Bitbucket",
+      "source": "simpleicons:bitbucket",
+      "names": [
+        "bitbucket"
+      ],
+      "domains": [
+        "bitbucket.org"
+      ],
+      "packages": [],
+      "tokens": [
+        "bitbucket"
+      ]
+    },
+    "stackoverflow.svg": {
+      "slug": "stackoverflow",
+      "label": "Stack Overflow",
+      "source": "simpleicons:stackoverflow",
+      "names": [
+        "stack overflow",
+        "stackoverflow"
+      ],
+      "domains": [
+        "stackoverflow.com"
+      ],
+      "packages": [],
+      "tokens": [
+        "stackoverflow"
+      ]
+    },
+    "visualstudiocode.png": {
+      "slug": "visualstudiocode",
+      "label": "VS Code",
+      "source": "favicon:code.visualstudio.com",
+      "names": [
+        "vs code",
+        "visual studio code",
+        "vscode",
+        "code"
+      ],
+      "domains": [
+        "code.visualstudio.com"
+      ],
+      "packages": [
+        "com.microsoft.vscode"
+      ],
+      "tokens": [
+        "visualstudiocode",
+        "vscode"
+      ]
+    },
+    "intellijidea.svg": {
+      "slug": "intellijidea",
+      "label": "IntelliJ IDEA",
+      "source": "simpleicons:intellijidea",
+      "names": [
+        "intellij idea",
+        "intellij"
+      ],
+      "domains": [
+        "jetbrains.com"
+      ],
+      "packages": [],
+      "tokens": [
+        "intellijidea",
+        "intellij"
+      ]
+    },
+    "androidstudio.svg": {
+      "slug": "androidstudio",
+      "label": "Android Studio",
+      "source": "simpleicons:androidstudio",
+      "names": [
+        "android studio"
+      ],
+      "domains": [
+        "developer.android.com"
+      ],
+      "packages": [],
+      "tokens": [
+        "androidstudio"
+      ]
+    },
+    "xcode.svg": {
+      "slug": "xcode",
+      "label": "Xcode",
+      "source": "simpleicons:xcode",
+      "names": [
+        "xcode"
+      ],
+      "domains": [
+        "developer.apple.com"
+      ],
+      "packages": [],
+      "tokens": [
+        "xcode"
+      ]
+    },
+    "docker.svg": {
+      "slug": "docker",
+      "label": "Docker",
+      "source": "simpleicons:docker",
+      "names": [
+        "docker"
+      ],
+      "domains": [
+        "docker.com"
+      ],
+      "packages": [],
+      "tokens": [
+        "docker"
+      ]
+    },
+    "kubernetes.svg": {
+      "slug": "kubernetes",
+      "label": "Kubernetes",
+      "source": "simpleicons:kubernetes",
+      "names": [
+        "kubernetes",
+        "k8s"
+      ],
+      "domains": [
+        "kubernetes.io"
+      ],
+      "packages": [],
+      "tokens": [
+        "kubernetes"
+      ]
+    },
+    "git.svg": {
+      "slug": "git",
+      "label": "Git",
+      "source": "simpleicons:git",
+      "names": [
+        "git"
+      ],
+      "domains": [
+        "git-scm.com"
+      ],
+      "packages": [],
+      "tokens": [
+        "git"
+      ]
+    },
+    "nodedotjs.svg": {
+      "slug": "nodedotjs",
+      "label": "Node.js",
+      "source": "simpleicons:nodedotjs",
+      "names": [
+        "node.js",
+        "nodejs",
+        "node"
+      ],
+      "domains": [
+        "nodejs.org"
+      ],
+      "packages": [],
+      "tokens": [
+        "nodedotjs",
+        "nodejs"
+      ]
+    },
+    "python.svg": {
+      "slug": "python",
+      "label": "Python",
+      "source": "simpleicons:python",
+      "names": [
+        "python"
+      ],
+      "domains": [
+        "python.org"
+      ],
+      "packages": [],
+      "tokens": [
+        "python"
+      ]
+    },
+    "slack.png": {
+      "slug": "slack",
+      "label": "Slack",
+      "source": "favicon:slack.com",
+      "names": [
+        "slack"
+      ],
+      "domains": [
+        "slack.com"
+      ],
+      "packages": [
+        "com.slack"
+      ],
+      "tokens": [
+        "slack"
+      ]
+    },
+    "zoom.svg": {
+      "slug": "zoom",
+      "label": "Zoom",
+      "source": "simpleicons:zoom",
+      "names": [
+        "zoom",
+        "zoom meetings"
+      ],
+      "domains": [
+        "zoom.us"
+      ],
+      "packages": [
+        "us.zoom.android"
+      ],
+      "tokens": [
+        "zoom"
+      ]
+    },
+    "notion.svg": {
+      "slug": "notion",
+      "label": "Notion",
+      "source": "simpleicons:notion",
+      "names": [
+        "notion"
+      ],
+      "domains": [
+        "notion.so",
+        "notion.com"
+      ],
+      "packages": [
+        "net.notion.android",
+        "notion.id"
+      ],
+      "tokens": [
+        "notion"
+      ]
+    },
+    "figma.svg": {
+      "slug": "figma",
+      "label": "Figma",
+      "source": "simpleicons:figma",
+      "names": [
+        "figma"
+      ],
+      "domains": [
+        "figma.com"
+      ],
+      "packages": [
+        "com.figma.mirror"
+      ],
+      "tokens": [
+        "figma"
+      ]
+    },
+    "obsidian.svg": {
+      "slug": "obsidian",
+      "label": "Obsidian",
+      "source": "simpleicons:obsidian",
+      "names": [
+        "obsidian"
+      ],
+      "domains": [
+        "obsidian.md"
+      ],
+      "packages": [
+        "md.obsidian"
+      ],
+      "tokens": [
+        "obsidian"
+      ]
+    },
+    "evernote.svg": {
+      "slug": "evernote",
+      "label": "Evernote",
+      "source": "simpleicons:evernote",
+      "names": [
+        "evernote"
+      ],
+      "domains": [
+        "evernote.com"
+      ],
+      "packages": [
+        "com.evernote"
+      ],
+      "tokens": [
+        "evernote"
+      ]
+    },
+    "todoist.svg": {
+      "slug": "todoist",
+      "label": "Todoist",
+      "source": "simpleicons:todoist",
+      "names": [
+        "todoist"
+      ],
+      "domains": [
+        "todoist.com"
+      ],
+      "packages": [
+        "com.todoist"
+      ],
+      "tokens": [
+        "todoist"
+      ]
+    },
+    "ticktick.svg": {
+      "slug": "ticktick",
+      "label": "TickTick",
+      "source": "simpleicons:ticktick",
+      "names": [
+        "ticktick"
+      ],
+      "domains": [
+        "ticktick.com"
+      ],
+      "packages": [
+        "com.ticktick.task"
+      ],
+      "tokens": [
+        "ticktick"
+      ]
+    },
+    "trello.svg": {
+      "slug": "trello",
+      "label": "Trello",
+      "source": "simpleicons:trello",
+      "names": [
+        "trello"
+      ],
+      "domains": [
+        "trello.com"
+      ],
+      "packages": [
+        "com.trello"
+      ],
+      "tokens": [
+        "trello"
+      ]
+    },
+    "asana.svg": {
+      "slug": "asana",
+      "label": "Asana",
+      "source": "simpleicons:asana",
+      "names": [
+        "asana"
+      ],
+      "domains": [
+        "asana.com"
+      ],
+      "packages": [
+        "com.asana.app"
+      ],
+      "tokens": [
+        "asana"
+      ]
+    },
+    "clickup.svg": {
+      "slug": "clickup",
+      "label": "ClickUp",
+      "source": "simpleicons:clickup",
+      "names": [
+        "clickup"
+      ],
+      "domains": [
+        "clickup.com"
+      ],
+      "packages": [
+        "com.clickup"
+      ],
+      "tokens": [
+        "clickup"
+      ]
+    },
+    "airtable.svg": {
+      "slug": "airtable",
+      "label": "Airtable",
+      "source": "simpleicons:airtable",
+      "names": [
+        "airtable"
+      ],
+      "domains": [
+        "airtable.com"
+      ],
+      "packages": [
+        "com.airtable.android",
+        "com.airtable"
+      ],
+      "tokens": [
+        "airtable"
+      ]
+    },
+    "dropbox.svg": {
+      "slug": "dropbox",
+      "label": "Dropbox",
+      "source": "simpleicons:dropbox",
+      "names": [
+        "dropbox"
+      ],
+      "domains": [
+        "dropbox.com"
+      ],
+      "packages": [
+        "com.dropbox.android"
+      ],
+      "tokens": [
+        "dropbox"
+      ]
+    },
+    "canva.jpg": {
+      "slug": "canva",
+      "label": "Canva",
+      "source": "favicon:canva.com",
+      "names": [
+        "canva"
+      ],
+      "domains": [
+        "canva.com"
+      ],
+      "packages": [
+        "com.canva.editor"
+      ],
+      "tokens": [
+        "canva"
+      ]
+    },
+    "miro.svg": {
+      "slug": "miro",
+      "label": "Miro",
+      "source": "simpleicons:miro",
+      "names": [
+        "miro"
+      ],
+      "domains": [
+        "miro.com"
+      ],
+      "packages": [
+        "com.miro"
+      ],
+      "tokens": [
+        "miro"
+      ]
+    },
+    "linear.svg": {
+      "slug": "linear",
+      "label": "Linear",
+      "source": "simpleicons:linear",
+      "names": [
+        "linear"
+      ],
+      "domains": [
+        "linear.app"
+      ],
+      "packages": [],
+      "tokens": [
+        "linear"
+      ]
+    },
+    "obsstudio.svg": {
+      "slug": "obsstudio",
+      "label": "OBS Studio",
+      "source": "simpleicons:obsstudio",
+      "names": [
+        "obs studio",
+        "obs"
+      ],
+      "domains": [
+        "obsproject.com"
+      ],
+      "packages": [],
+      "tokens": [
+        "obsstudio"
+      ]
+    },
+    "amazon.png": {
+      "slug": "amazon",
+      "label": "Amazon",
+      "source": "favicon:amazon.com",
+      "names": [
+        "amazon",
+        "amazon shopping"
+      ],
+      "domains": [
+        "amazon.com",
+        "amazon.in"
+      ],
+      "packages": [
+        "in.amazon.mshop",
+        "com.amazon.mshop"
+      ],
+      "tokens": [
+        "amazon"
+      ]
+    },
+    "flipkart.png": {
+      "slug": "flipkart",
+      "label": "Flipkart",
+      "source": "favicon:flipkart.com",
+      "names": [
+        "flipkart"
+      ],
+      "domains": [
+        "flipkart.com"
+      ],
+      "packages": [
+        "com.flipkart.android"
+      ],
+      "tokens": [
+        "flipkart"
+      ]
+    },
+    "myntra.jpg": {
+      "slug": "myntra",
+      "label": "Myntra",
+      "source": "favicon:myntra.com",
+      "names": [
+        "myntra"
+      ],
+      "domains": [
+        "myntra.com"
+      ],
+      "packages": [
+        "com.myntra.android"
+      ],
+      "tokens": [
+        "myntra"
+      ]
+    },
+    "meesho.png": {
+      "slug": "meesho",
+      "label": "Meesho",
+      "source": "favicon:meesho.com",
+      "names": [
+        "meesho"
+      ],
+      "domains": [
+        "meesho.com"
+      ],
+      "packages": [
+        "com.meesho.supply"
+      ],
+      "tokens": [
+        "meesho"
+      ]
+    },
+    "blinkit.png": {
+      "slug": "blinkit",
+      "label": "Blinkit",
+      "source": "favicon:blinkit.com",
+      "names": [
+        "blinkit"
+      ],
+      "domains": [
+        "blinkit.com"
+      ],
+      "packages": [
+        "com.blinkit.inventoryapp",
+        "com.grofers.customerapp"
+      ],
+      "tokens": [
+        "blinkit"
+      ]
+    },
+    "zomato.svg": {
+      "slug": "zomato",
+      "label": "Zomato",
+      "source": "simpleicons:zomato",
+      "names": [
+        "zomato"
+      ],
+      "domains": [
+        "zomato.com"
+      ],
+      "packages": [
+        "com.application.zomato"
+      ],
+      "tokens": [
+        "zomato"
+      ]
+    },
+    "swiggy.svg": {
+      "slug": "swiggy",
+      "label": "Swiggy",
+      "source": "simpleicons:swiggy",
+      "names": [
+        "swiggy"
+      ],
+      "domains": [
+        "swiggy.com"
+      ],
+      "packages": [
+        "in.swiggy.android"
+      ],
+      "tokens": [
+        "swiggy"
+      ]
+    },
+    "bigbasket.svg": {
+      "slug": "bigbasket",
+      "label": "BigBasket",
+      "source": "simpleicons:bigbasket",
+      "names": [
+        "bigbasket"
+      ],
+      "domains": [
+        "bigbasket.com"
+      ],
+      "packages": [
+        "com.bigbasket.mobileapp"
+      ],
+      "tokens": [
+        "bigbasket"
+      ]
+    },
+    "zepto.png": {
+      "slug": "zepto",
+      "label": "Zepto",
+      "source": "favicon:zepto.com",
+      "names": [
+        "zepto"
+      ],
+      "domains": [
+        "zepto.com",
+        "zeptonow.com"
+      ],
+      "packages": [
+        "com.zepto.android"
+      ],
+      "tokens": [
+        "zepto"
+      ]
+    },
+    "phonepe.svg": {
+      "slug": "phonepe",
+      "label": "PhonePe",
+      "source": "simpleicons:phonepe",
+      "names": [
+        "phonepe"
+      ],
+      "domains": [
+        "phonepe.com"
+      ],
+      "packages": [
+        "com.phonepe.app"
+      ],
+      "tokens": [
+        "phonepe"
+      ]
+    },
+    "paytm.svg": {
+      "slug": "paytm",
+      "label": "Paytm",
+      "source": "simpleicons:paytm",
+      "names": [
+        "paytm"
+      ],
+      "domains": [
+        "paytm.com"
+      ],
+      "packages": [
+        "net.onlinesbi.bank",
+        "com.paytm.wallet",
+        "net.one97.paytm"
+      ],
+      "tokens": [
+        "paytm"
+      ]
+    },
+    "googlepay.svg": {
+      "slug": "googlepay",
+      "label": "Google Pay",
+      "source": "simpleicons:googlepay",
+      "names": [
+        "google pay",
+        "gpay",
+        "tez"
+      ],
+      "domains": [
+        "pay.google.com"
+      ],
+      "packages": [
+        "com.google.android.apps.nbu.paisa.user"
+      ],
+      "tokens": [
+        "googlepay"
+      ]
+    },
+    "cred.png": {
+      "slug": "cred",
+      "label": "CRED",
+      "source": "favicon:cred.club",
+      "names": [
+        "cred"
+      ],
+      "domains": [
+        "cred.club"
+      ],
+      "packages": [
+        "com.dreamplug.androidfitpe"
+      ],
+      "tokens": [
+        "cred"
+      ]
+    },
+    "groww.png": {
+      "slug": "groww",
+      "label": "Groww",
+      "source": "favicon:groww.in",
+      "names": [
+        "groww"
+      ],
+      "domains": [
+        "groww.in"
+      ],
+      "packages": [
+        "com.nextbillion.groww"
+      ],
+      "tokens": [
+        "groww"
+      ]
+    },
+    "zerodha.svg": {
+      "slug": "zerodha",
+      "label": "Zerodha",
+      "source": "simpleicons:zerodha",
+      "names": [
+        "zerodha",
+        "zerodha kite",
+        "kite"
+      ],
+      "domains": [
+        "zerodha.com"
+      ],
+      "packages": [
+        "com.zerodha.kite3"
+      ],
+      "tokens": [
+        "zerodha"
+      ]
+    },
+    "jio.svg": {
+      "slug": "jio",
+      "label": "Jio",
+      "source": "simpleicons:jio",
+      "names": [
+        "jio",
+        "myjio"
+      ],
+      "domains": [
+        "jio.com"
+      ],
+      "packages": [
+        "com.jio.myjio"
+      ],
+      "tokens": [
+        "jio"
+      ]
+    },
+    "airtel.svg": {
+      "slug": "airtel",
+      "label": "Airtel",
+      "source": "simpleicons:airtel",
+      "names": [
+        "airtel",
+        "airtel thanks"
+      ],
+      "domains": [
+        "airtel.in"
+      ],
+      "packages": [
+        "com.myairtelapp"
+      ],
+      "tokens": [
+        "airtel"
+      ]
+    },
+    "paypal.svg": {
+      "slug": "paypal",
+      "label": "PayPal",
+      "source": "simpleicons:paypal",
+      "names": [
+        "paypal"
+      ],
+      "domains": [
+        "paypal.com"
+      ],
+      "packages": [
+        "com.paypal.android.p2pmobile"
+      ],
+      "tokens": [
+        "paypal"
+      ]
+    },
+    "wise.svg": {
+      "slug": "wise",
+      "label": "Wise",
+      "source": "simpleicons:wise",
+      "names": [
+        "wise"
+      ],
+      "domains": [
+        "wise.com"
+      ],
+      "packages": [
+        "com.transferwise.android"
+      ],
+      "tokens": [
+        "wise"
+      ]
+    },
+    "binance.svg": {
+      "slug": "binance",
+      "label": "Binance",
+      "source": "simpleicons:binance",
+      "names": [
+        "binance"
+      ],
+      "domains": [
+        "binance.com"
+      ],
+      "packages": [
+        "com.binance.dev"
+      ],
+      "tokens": [
+        "binance"
+      ]
+    },
+    "coinbase.svg": {
+      "slug": "coinbase",
+      "label": "Coinbase",
+      "source": "simpleicons:coinbase",
+      "names": [
+        "coinbase"
+      ],
+      "domains": [
+        "coinbase.com"
+      ],
+      "packages": [
+        "com.coinbase.android"
+      ],
+      "tokens": [
+        "coinbase"
+      ]
+    },
+    "stripe.svg": {
+      "slug": "stripe",
+      "label": "Stripe",
+      "source": "simpleicons:stripe",
+      "names": [
+        "stripe"
+      ],
+      "domains": [
+        "stripe.com"
+      ],
+      "packages": [],
+      "tokens": [
+        "stripe"
+      ]
+    },
+    "ebay.svg": {
+      "slug": "ebay",
+      "label": "eBay",
+      "source": "simpleicons:ebay",
+      "names": [
+        "ebay"
+      ],
+      "domains": [
+        "ebay.com"
+      ],
+      "packages": [
+        "com.ebay.mobile"
+      ],
+      "tokens": [
+        "ebay"
+      ]
+    },
+    "etsy.svg": {
+      "slug": "etsy",
+      "label": "Etsy",
+      "source": "simpleicons:etsy",
+      "names": [
+        "etsy"
+      ],
+      "domains": [
+        "etsy.com"
+      ],
+      "packages": [
+        "com.etsy.android"
+      ],
+      "tokens": [
+        "etsy"
+      ]
+    },
+    "wikipedia.svg": {
+      "slug": "wikipedia",
+      "label": "Wikipedia",
+      "source": "simpleicons:wikipedia",
+      "names": [
+        "wikipedia"
+      ],
+      "domains": [
+        "wikipedia.org"
+      ],
+      "packages": [
+        "org.wikipedia"
+      ],
+      "tokens": [
+        "wikipedia"
+      ]
+    },
+    "steam.svg": {
+      "slug": "steam",
+      "label": "Steam",
+      "source": "simpleicons:steam",
+      "names": [
+        "steam"
+      ],
+      "domains": [
+        "steampowered.com",
+        "steamcommunity.com"
+      ],
+      "packages": [
+        "com.valvesoftware.android.steam.community"
+      ],
+      "tokens": [
+        "steam"
+      ]
+    },
+    "epicgames.svg": {
+      "slug": "epicgames",
+      "label": "Epic Games",
+      "source": "simpleicons:epicgames",
+      "names": [
+        "epic games",
+        "epic"
+      ],
+      "domains": [
+        "epicgames.com"
+      ],
+      "packages": [
+        "com.epicgames.portal"
+      ],
+      "tokens": [
+        "epicgames"
+      ]
+    },
+    "roblox.svg": {
+      "slug": "roblox",
+      "label": "Roblox",
+      "source": "simpleicons:roblox",
+      "names": [
+        "roblox"
+      ],
+      "domains": [
+        "roblox.com"
+      ],
+      "packages": [
+        "com.roblox.client"
+      ],
+      "tokens": [
+        "roblox"
+      ]
+    },
+    "minecraft.png": {
+      "slug": "minecraft",
+      "label": "Minecraft",
+      "source": "favicon:minecraft.net",
+      "names": [
+        "minecraft"
+      ],
+      "domains": [
+        "minecraft.net"
+      ],
+      "packages": [
+        "com.mojang.minecraftpe"
+      ],
+      "tokens": [
+        "minecraft"
+      ]
+    },
+    "riotgames.svg": {
+      "slug": "riotgames",
+      "label": "Riot Games",
+      "source": "simpleicons:riotgames",
+      "names": [
+        "riot games",
+        "riot"
+      ],
+      "domains": [
+        "riotgames.com"
+      ],
+      "packages": [
+        "com.riotgames.leagueoflegends"
+      ],
+      "tokens": [
+        "riotgames"
+      ]
+    },
+    "ubisoft.svg": {
+      "slug": "ubisoft",
+      "label": "Ubisoft",
+      "source": "simpleicons:ubisoft",
+      "names": [
+        "ubisoft"
+      ],
+      "domains": [
+        "ubisoft.com"
+      ],
+      "packages": [
+        "com.ubisoft"
+      ],
+      "tokens": [
+        "ubisoft"
+      ]
+    },
+    "nintendo.png": {
+      "slug": "nintendo",
+      "label": "Nintendo",
+      "source": "favicon:nintendo.com",
+      "names": [
+        "nintendo"
+      ],
+      "domains": [
+        "nintendo.com"
+      ],
+      "packages": [],
+      "tokens": [
+        "nintendo"
+      ]
+    },
+    "playstation.svg": {
+      "slug": "playstation",
+      "label": "PlayStation",
+      "source": "simpleicons:playstation",
+      "names": [
+        "playstation",
+        "psn"
+      ],
+      "domains": [
+        "playstation.com"
+      ],
+      "packages": [
+        "com.playstation.android"
+      ],
+      "tokens": [
+        "playstation"
+      ]
+    },
+    "ea.svg": {
+      "slug": "ea",
+      "label": "EA",
+      "source": "simpleicons:ea",
+      "names": [
+        "ea",
+        "electronic arts"
+      ],
+      "domains": [
+        "ea.com"
+      ],
+      "packages": [
+        "com.ea.gameeafifa14_na"
+      ],
+      "tokens": [
+        "electronicarts"
+      ]
+    },
+    "focuslock.png": {
+      "slug": "focuslock",
+      "label": "FocusLock",
+      "source": "local:desktop\\src-tauri\\icons\\128x128@2x.png",
+      "names": [
+        "focuslock",
+        "focus lock"
+      ],
+      "domains": [
+        "focuslock.app"
+      ],
+      "packages": [
+        "com.focuslock.desktop",
+        "com.focuslock"
+      ],
+      "tokens": [
+        "focuslock"
+      ]
+    }
+  },
+  "byName": {
+    "youtube": "youtube.svg",
+    "reddit": "reddit.svg",
+    "oldreddit": "reddit.svg",
+    "tiktok": "tiktok.svg",
+    "musically": "tiktok.svg",
+    "x": "x.svg",
+    "twitter": "x.svg",
+    "xtwitter": "x.svg",
+    "instagram": "instagram.svg",
+    "facebook": "facebook.svg",
+    "fb": "facebook.svg",
+    "messenger": "messenger.svg",
+    "facebookmessenger": "messenger.svg",
+    "discord": "discord.svg",
+    "telegram": "telegram.svg",
+    "telegramdesktop": "telegram.svg",
+    "whatsapp": "whatsapp.svg",
+    "signal": "signal.svg",
+    "signalmessenger": "signal.svg",
+    "snapchat": "snapchat.svg",
+    "pinterest": "pinterest.svg",
+    "linkedin": "linkedin.png",
+    "threads": "threads.svg",
+    "threadsbyinstagram": "threads.svg",
+    "tumblr": "tumblr.svg",
+    "bluesky": "bluesky.svg",
+    "blueskysocial": "bluesky.svg",
+    "mastodon": "mastodon.svg",
+    "twitch": "twitch.svg",
+    "kick": "kick.svg",
+    "wechat": "wechat.svg",
+    "beeper": "beeper.png",
+    "spotify": "spotify.svg",
+    "youtubemusic": "youtubemusic.svg",
+    "ytmusic": "youtubemusic.svg",
+    "soundcloud": "soundcloud.svg",
+    "applemusic": "applemusic.svg",
+    "netflix": "netflix.svg",
+    "disney": "disneyplus.png",
+    "disneyplus": "disneyplus.png",
+    "primevideo": "primevideo.png",
+    "amazonprimevideo": "primevideo.png",
+    "hotstar": "hotstar.png",
+    "disneyhotstar": "hotstar.png",
+    "jiohotstar": "hotstar.png",
+    "hulu": "hulu.png",
+    "max": "hbomax.svg",
+    "hbomax": "hbomax.svg",
+    "paramount": "paramountplus.svg",
+    "paramountplus": "paramountplus.svg",
+    "appletv": "appletv.svg",
+    "vimeo": "vimeo.svg",
+    "vlc": "vlcmediaplayer.svg",
+    "vlcmediaplayer": "vlcmediaplayer.svg",
+    "chatgpt": "chatgpt.png",
+    "openai": "chatgpt.png",
+    "openaichatgpt": "chatgpt.png",
+    "claude": "claude.svg",
+    "anthropicclaude": "claude.svg",
+    "anthropic": "claude.svg",
+    "gemini": "googlegemini.svg",
+    "googlegemini": "googlegemini.svg",
+    "bard": "googlegemini.svg",
+    "perplexity": "perplexity.svg",
+    "deepseek": "deepseek.svg",
+    "copilot": "githubcopilot.svg",
+    "microsoftcopilot": "githubcopilot.svg",
+    "githubcopilot": "githubcopilot.svg",
+    "huggingface": "huggingface.svg",
+    "notebooklm": "notebooklm.svg",
+    "antigravity": "antigravity.png",
+    "googleantigravity": "antigravity.png",
+    "google": "google.svg",
+    "googlesearch": "google.svg",
+    "gmail": "gmail.svg",
+    "googlemaps": "googlemaps.svg",
+    "maps": "googlemaps.svg",
+    "googleplay": "googleplay.svg",
+    "playstore": "googleplay.svg",
+    "googleplaystore": "googleplay.svg",
+    "googledrive": "googledrive.svg",
+    "drive": "googledrive.svg",
+    "googlecalendar": "googlecalendar.svg",
+    "calendar": "googlecalendar.svg",
+    "googlephotos": "googlephotos.svg",
+    "photos": "googlephotos.svg",
+    "googledocs": "googledocs.svg",
+    "docs": "googledocs.svg",
+    "googlesheets": "googlesheets.svg",
+    "sheets": "googlesheets.svg",
+    "googleslides": "googleslides.svg",
+    "slides": "googleslides.svg",
+    "googlemeet": "googlemeet.svg",
+    "meet": "googlemeet.svg",
+    "android": "android.svg",
+    "chrome": "googlechrome.svg",
+    "googlechrome": "googlechrome.svg",
+    "edge": "microsoftedge.png",
+    "microsoftedge": "microsoftedge.png",
+    "msedge": "microsoftedge.png",
+    "firefox": "firefox.svg",
+    "mozillafirefox": "firefox.svg",
+    "opera": "opera.svg",
+    "operabrowser": "opera.svg",
+    "brave": "brave.svg",
+    "bravebrowser": "brave.svg",
+    "vivaldi": "vivaldi.svg",
+    "torbrowser": "torbrowser.svg",
+    "tor": "torbrowser.svg",
+    "safari": "safari.svg",
+    "microsoft": "microsoft.png",
+    "teams": "microsoftteams.png",
+    "microsoftteams": "microsoftteams.png",
+    "outlook": "microsoftoutlook.jpg",
+    "microsoftoutlook": "microsoftoutlook.jpg",
+    "word": "microsoftword.png",
+    "microsoftword": "microsoftword.png",
+    "excel": "microsoftexcel.png",
+    "microsoftexcel": "microsoftexcel.png",
+    "powerpoint": "microsoftpowerpoint.png",
+    "microsoftpowerpoint": "microsoftpowerpoint.png",
+    "onedrive": "microsoftonedrive.png",
+    "microsoftonedrive": "microsoftonedrive.png",
+    "skype": "skype.png",
+    "bing": "microsoftbing.png",
+    "microsoftbing": "microsoftbing.png",
+    "xbox": "xbox.png",
+    "apple": "apple.svg",
+    "icloud": "icloud.svg",
+    "appstore": "appstore.svg",
+    "github": "github.svg",
+    "gitlab": "gitlab.svg",
+    "bitbucket": "bitbucket.svg",
+    "stackoverflow": "stackoverflow.svg",
+    "vscode": "visualstudiocode.png",
+    "visualstudiocode": "visualstudiocode.png",
+    "code": "visualstudiocode.png",
+    "intellijidea": "intellijidea.svg",
+    "intellij": "intellijidea.svg",
+    "androidstudio": "androidstudio.svg",
+    "xcode": "xcode.svg",
+    "docker": "docker.svg",
+    "kubernetes": "kubernetes.svg",
+    "k8s": "kubernetes.svg",
+    "git": "git.svg",
+    "nodejs": "nodedotjs.svg",
+    "node": "nodedotjs.svg",
+    "nodedotjs": "nodedotjs.svg",
+    "python": "python.svg",
+    "slack": "slack.png",
+    "zoom": "zoom.svg",
+    "zoommeetings": "zoom.svg",
+    "notion": "notion.svg",
+    "figma": "figma.svg",
+    "obsidian": "obsidian.svg",
+    "evernote": "evernote.svg",
+    "todoist": "todoist.svg",
+    "ticktick": "ticktick.svg",
+    "trello": "trello.svg",
+    "asana": "asana.svg",
+    "clickup": "clickup.svg",
+    "airtable": "airtable.svg",
+    "dropbox": "dropbox.svg",
+    "canva": "canva.jpg",
+    "miro": "miro.svg",
+    "linear": "linear.svg",
+    "obsstudio": "obsstudio.svg",
+    "obs": "obsstudio.svg",
+    "amazon": "amazon.png",
+    "amazonshopping": "amazon.png",
+    "flipkart": "flipkart.png",
+    "myntra": "myntra.jpg",
+    "meesho": "meesho.png",
+    "blinkit": "blinkit.png",
+    "zomato": "zomato.svg",
+    "swiggy": "swiggy.svg",
+    "bigbasket": "bigbasket.svg",
+    "zepto": "zepto.png",
+    "phonepe": "phonepe.svg",
+    "paytm": "paytm.svg",
+    "googlepay": "googlepay.svg",
+    "gpay": "googlepay.svg",
+    "tez": "googlepay.svg",
+    "cred": "cred.png",
+    "groww": "groww.png",
+    "zerodha": "zerodha.svg",
+    "zerodhakite": "zerodha.svg",
+    "kite": "zerodha.svg",
+    "jio": "jio.svg",
+    "myjio": "jio.svg",
+    "airtel": "airtel.svg",
+    "airtelthanks": "airtel.svg",
+    "paypal": "paypal.svg",
+    "wise": "wise.svg",
+    "binance": "binance.svg",
+    "coinbase": "coinbase.svg",
+    "stripe": "stripe.svg",
+    "ebay": "ebay.svg",
+    "etsy": "etsy.svg",
+    "wikipedia": "wikipedia.svg",
+    "steam": "steam.svg",
+    "epicgames": "epicgames.svg",
+    "epic": "epicgames.svg",
+    "roblox": "roblox.svg",
+    "minecraft": "minecraft.png",
+    "riotgames": "riotgames.svg",
+    "riot": "riotgames.svg",
+    "ubisoft": "ubisoft.svg",
+    "nintendo": "nintendo.png",
+    "playstation": "playstation.svg",
+    "psn": "playstation.svg",
+    "ea": "ea.svg",
+    "electronicarts": "ea.svg",
+    "focuslock": "focuslock.png"
+  },
+  "byDomain": {
+    "youtube.com": "youtube.svg",
+    "youtu.be": "youtube.svg",
+    "m.youtube.com": "youtube.svg",
+    "reddit.com": "reddit.svg",
+    "old.reddit.com": "reddit.svg",
+    "tiktok.com": "tiktok.svg",
+    "musical.ly": "tiktok.svg",
+    "x.com": "x.svg",
+    "twitter.com": "x.svg",
+    "instagram.com": "instagram.svg",
+    "facebook.com": "facebook.svg",
+    "fb.com": "facebook.svg",
+    "messenger.com": "messenger.svg",
+    "m.me": "messenger.svg",
+    "discord.com": "discord.svg",
+    "discord.gg": "discord.svg",
+    "telegram.org": "telegram.svg",
+    "t.me": "telegram.svg",
+    "whatsapp.com": "whatsapp.svg",
+    "signal.org": "signal.svg",
+    "snapchat.com": "snapchat.svg",
+    "pinterest.com": "pinterest.svg",
+    "pinterest.in": "pinterest.svg",
+    "linkedin.com": "linkedin.png",
+    "threads.net": "threads.svg",
+    "tumblr.com": "tumblr.svg",
+    "bsky.app": "bluesky.svg",
+    "mastodon.social": "mastodon.svg",
+    "twitch.tv": "twitch.svg",
+    "kick.com": "kick.svg",
+    "weixin.qq.com": "wechat.svg",
+    "beeper.com": "beeper.png",
+    "spotify.com": "spotify.svg",
+    "open.spotify.com": "spotify.svg",
+    "music.youtube.com": "youtubemusic.svg",
+    "soundcloud.com": "soundcloud.svg",
+    "music.apple.com": "applemusic.svg",
+    "netflix.com": "netflix.svg",
+    "disneyplus.com": "disneyplus.png",
+    "primevideo.com": "primevideo.png",
+    "hotstar.com": "hotstar.png",
+    "jiohotstar.com": "hotstar.png",
+    "hulu.com": "hulu.png",
+    "max.com": "hbomax.svg",
+    "hbomax.com": "hbomax.svg",
+    "paramountplus.com": "paramountplus.svg",
+    "tv.apple.com": "appletv.svg",
+    "vimeo.com": "vimeo.svg",
+    "videolan.org": "vlcmediaplayer.svg",
+    "chatgpt.com": "chatgpt.png",
+    "openai.com": "chatgpt.png",
+    "claude.ai": "claude.svg",
+    "anthropic.com": "claude.svg",
+    "gemini.google.com": "googlegemini.svg",
+    "perplexity.ai": "perplexity.svg",
+    "deepseek.com": "deepseek.svg",
+    "copilot.microsoft.com": "githubcopilot.svg",
+    "huggingface.co": "huggingface.svg",
+    "notebooklm.google.com": "notebooklm.svg",
+    "antigravity.google": "antigravity.png",
+    "google.com": "google.svg",
+    "mail.google.com": "gmail.svg",
+    "maps.google.com": "googlemaps.svg",
+    "play.google.com": "googleplay.svg",
+    "drive.google.com": "googledrive.svg",
+    "calendar.google.com": "googlecalendar.svg",
+    "photos.google.com": "googlephotos.svg",
+    "docs.google.com": "googledocs.svg",
+    "sheets.google.com": "googlesheets.svg",
+    "slides.google.com": "googleslides.svg",
+    "meet.google.com": "googlemeet.svg",
+    "android.com": "android.svg",
+    "chrome.google.com": "googlechrome.svg",
+    "edge.microsoft.com": "microsoftedge.png",
+    "mozilla.org": "firefox.svg",
+    "firefox.com": "firefox.svg",
+    "opera.com": "opera.svg",
+    "brave.com": "brave.svg",
+    "vivaldi.com": "vivaldi.svg",
+    "torproject.org": "torbrowser.svg",
+    "microsoft.com": "microsoft.png",
+    "teams.microsoft.com": "microsoftteams.png",
+    "outlook.live.com": "microsoftoutlook.jpg",
+    "outlook.office.com": "microsoftoutlook.jpg",
+    "word.microsoft.com": "microsoftword.png",
+    "excel.microsoft.com": "microsoftexcel.png",
+    "powerpoint.microsoft.com": "microsoftpowerpoint.png",
+    "onedrive.live.com": "microsoftonedrive.png",
+    "skype.com": "skype.png",
+    "bing.com": "microsoftbing.png",
+    "xbox.com": "xbox.png",
+    "apple.com": "apple.svg",
+    "icloud.com": "icloud.svg",
+    "apps.apple.com": "appstore.svg",
+    "github.com": "github.svg",
+    "gitlab.com": "gitlab.svg",
+    "bitbucket.org": "bitbucket.svg",
+    "stackoverflow.com": "stackoverflow.svg",
+    "code.visualstudio.com": "visualstudiocode.png",
+    "jetbrains.com": "intellijidea.svg",
+    "developer.android.com": "androidstudio.svg",
+    "developer.apple.com": "xcode.svg",
+    "docker.com": "docker.svg",
+    "kubernetes.io": "kubernetes.svg",
+    "git-scm.com": "git.svg",
+    "nodejs.org": "nodedotjs.svg",
+    "python.org": "python.svg",
+    "slack.com": "slack.png",
+    "zoom.us": "zoom.svg",
+    "notion.so": "notion.svg",
+    "notion.com": "notion.svg",
+    "figma.com": "figma.svg",
+    "obsidian.md": "obsidian.svg",
+    "evernote.com": "evernote.svg",
+    "todoist.com": "todoist.svg",
+    "ticktick.com": "ticktick.svg",
+    "trello.com": "trello.svg",
+    "asana.com": "asana.svg",
+    "clickup.com": "clickup.svg",
+    "airtable.com": "airtable.svg",
+    "dropbox.com": "dropbox.svg",
+    "canva.com": "canva.jpg",
+    "miro.com": "miro.svg",
+    "linear.app": "linear.svg",
+    "obsproject.com": "obsstudio.svg",
+    "amazon.com": "amazon.png",
+    "amazon.in": "amazon.png",
+    "flipkart.com": "flipkart.png",
+    "myntra.com": "myntra.jpg",
+    "meesho.com": "meesho.png",
+    "blinkit.com": "blinkit.png",
+    "zomato.com": "zomato.svg",
+    "swiggy.com": "swiggy.svg",
+    "bigbasket.com": "bigbasket.svg",
+    "zepto.com": "zepto.png",
+    "zeptonow.com": "zepto.png",
+    "phonepe.com": "phonepe.svg",
+    "paytm.com": "paytm.svg",
+    "pay.google.com": "googlepay.svg",
+    "cred.club": "cred.png",
+    "groww.in": "groww.png",
+    "zerodha.com": "zerodha.svg",
+    "jio.com": "jio.svg",
+    "airtel.in": "airtel.svg",
+    "paypal.com": "paypal.svg",
+    "wise.com": "wise.svg",
+    "binance.com": "binance.svg",
+    "coinbase.com": "coinbase.svg",
+    "stripe.com": "stripe.svg",
+    "ebay.com": "ebay.svg",
+    "etsy.com": "etsy.svg",
+    "wikipedia.org": "wikipedia.svg",
+    "steampowered.com": "steam.svg",
+    "steamcommunity.com": "steam.svg",
+    "epicgames.com": "epicgames.svg",
+    "roblox.com": "roblox.svg",
+    "minecraft.net": "minecraft.png",
+    "riotgames.com": "riotgames.svg",
+    "ubisoft.com": "ubisoft.svg",
+    "nintendo.com": "nintendo.png",
+    "playstation.com": "playstation.svg",
+    "ea.com": "ea.svg",
+    "focuslock.app": "focuslock.png",
+    "qq.com": "wechat.svg",
+    "live.com": "microsoftoutlook.jpg",
+    "office.com": "microsoftoutlook.jpg",
+    "visualstudio.com": "visualstudiocode.png"
+  },
+  "byPackage": {
+    "com.google.android.youtube": "youtube.svg",
+    "app.revanced.android.youtube": "youtube.svg",
+    "com.vanced.android.youtube": "youtube.svg",
+    "com.reddit.frontpage": "reddit.svg",
+    "com.zhiliaoapp.musically": "tiktok.svg",
+    "com.ss.android.ugc.trill": "tiktok.svg",
+    "com.twitter.android": "x.svg",
+    "com.instagram.android": "instagram.svg",
+    "com.facebook.katana": "facebook.svg",
+    "com.facebook.orca": "messenger.svg",
+    "com.discord": "discord.svg",
+    "org.telegram.messenger": "telegram.svg",
+    "com.whatsapp": "whatsapp.svg",
+    "org.thoughtcrime.securesms": "signal.svg",
+    "com.snapchat.android": "snapchat.svg",
+    "com.pinterest": "pinterest.svg",
+    "com.linkedin.android": "linkedin.png",
+    "com.instagram.barcelona": "threads.svg",
+    "com.tumblr": "tumblr.svg",
+    "social.greenglas.app": "bluesky.svg",
+    "app.bsky.app": "bluesky.svg",
+    "org.joinmastodon.android": "mastodon.svg",
+    "tv.twitch.android.app": "twitch.svg",
+    "com.kick": "kick.svg",
+    "com.tencent.mm": "wechat.svg",
+    "com.beeper.app": "beeper.png",
+    "com.spotify.music": "spotify.svg",
+    "com.google.android.apps.youtube.music": "youtubemusic.svg",
+    "com.soundcloud.android": "soundcloud.svg",
+    "com.apple.android.music": "applemusic.svg",
+    "com.netflix.mediaclient": "netflix.svg",
+    "com.disney.disneyplus": "disneyplus.png",
+    "com.amazon.avod.thirdpartyclient": "primevideo.png",
+    "in.startv.hotstar": "hotstar.png",
+    "com.jio.hotstar": "hotstar.png",
+    "com.hulu.plus": "hulu.png",
+    "com.hbo.hbonow": "hbomax.svg",
+    "com.wbd.hbomax": "hbomax.svg",
+    "com.cbs.ott.mountainview": "paramountplus.svg",
+    "com.apple.atve.androidtv.appletv": "appletv.svg",
+    "com.vimeo.android.videoapp": "vimeo.svg",
+    "org.videolan.vlc": "vlcmediaplayer.svg",
+    "com.openai.chatgpt": "chatgpt.png",
+    "com.anthropic.claude": "claude.svg",
+    "com.google.android.apps.bard": "googlegemini.svg",
+    "ai.perplexity.app.android": "perplexity.svg",
+    "com.deepseek.chat": "deepseek.svg",
+    "com.microsoft.copilot": "githubcopilot.svg",
+    "com.google.android.googlequicksearchbox": "google.svg",
+    "com.google.android.gm": "gmail.svg",
+    "com.google.android.apps.maps": "googlemaps.svg",
+    "com.android.vending": "googleplay.svg",
+    "com.google.android.apps.docs": "googledrive.svg",
+    "com.google.android.calendar": "googlecalendar.svg",
+    "com.google.android.apps.photos": "googlephotos.svg",
+    "com.google.android.apps.docs.editors.docs": "googledocs.svg",
+    "com.google.android.apps.docs.editors.sheets": "googlesheets.svg",
+    "com.google.android.apps.docs.editors.slides": "googleslides.svg",
+    "com.google.android.apps.meetings": "googlemeet.svg",
+    "com.android.chrome": "googlechrome.svg",
+    "com.microsoft.emmx": "microsoftedge.png",
+    "org.mozilla.firefox": "firefox.svg",
+    "com.opera.browser": "opera.svg",
+    "com.brave.browser": "brave.svg",
+    "com.vivaldi.browser": "vivaldi.svg",
+    "org.torproject.torbrowser": "torbrowser.svg",
+    "com.microsoft.teams": "microsoftteams.png",
+    "com.microsoft.office.outlook": "microsoftoutlook.jpg",
+    "com.microsoft.office.word": "microsoftword.png",
+    "com.microsoft.office.excel": "microsoftexcel.png",
+    "com.microsoft.office.powerpoint": "microsoftpowerpoint.png",
+    "com.microsoft.skydrive": "microsoftonedrive.png",
+    "com.skype.raider": "skype.png",
+    "com.microsoft.bing": "microsoftbing.png",
+    "com.microsoft.xboxapp": "xbox.png",
+    "com.apple.appstore": "appstore.svg",
+    "com.github.android": "github.svg",
+    "com.microsoft.vscode": "visualstudiocode.png",
+    "com.slack": "slack.png",
+    "us.zoom.android": "zoom.svg",
+    "net.notion.android": "notion.svg",
+    "notion.id": "notion.svg",
+    "com.figma.mirror": "figma.svg",
+    "md.obsidian": "obsidian.svg",
+    "com.evernote": "evernote.svg",
+    "com.todoist": "todoist.svg",
+    "com.ticktick.task": "ticktick.svg",
+    "com.trello": "trello.svg",
+    "com.asana.app": "asana.svg",
+    "com.clickup": "clickup.svg",
+    "com.airtable.android": "airtable.svg",
+    "com.airtable": "airtable.svg",
+    "com.dropbox.android": "dropbox.svg",
+    "com.canva.editor": "canva.jpg",
+    "com.miro": "miro.svg",
+    "in.amazon.mshop": "amazon.png",
+    "com.amazon.mshop": "amazon.png",
+    "com.flipkart.android": "flipkart.png",
+    "com.myntra.android": "myntra.jpg",
+    "com.meesho.supply": "meesho.png",
+    "com.blinkit.inventoryapp": "blinkit.png",
+    "com.grofers.customerapp": "blinkit.png",
+    "com.application.zomato": "zomato.svg",
+    "in.swiggy.android": "swiggy.svg",
+    "com.bigbasket.mobileapp": "bigbasket.svg",
+    "com.zepto.android": "zepto.png",
+    "com.phonepe.app": "phonepe.svg",
+    "net.onlinesbi.bank": "paytm.svg",
+    "com.paytm.wallet": "paytm.svg",
+    "net.one97.paytm": "paytm.svg",
+    "com.google.android.apps.nbu.paisa.user": "googlepay.svg",
+    "com.dreamplug.androidfitpe": "cred.png",
+    "com.nextbillion.groww": "groww.png",
+    "com.zerodha.kite3": "zerodha.svg",
+    "com.jio.myjio": "jio.svg",
+    "com.myairtelapp": "airtel.svg",
+    "com.paypal.android.p2pmobile": "paypal.svg",
+    "com.transferwise.android": "wise.svg",
+    "com.binance.dev": "binance.svg",
+    "com.coinbase.android": "coinbase.svg",
+    "com.ebay.mobile": "ebay.svg",
+    "com.etsy.android": "etsy.svg",
+    "org.wikipedia": "wikipedia.svg",
+    "com.valvesoftware.android.steam.community": "steam.svg",
+    "com.epicgames.portal": "epicgames.svg",
+    "com.roblox.client": "roblox.svg",
+    "com.mojang.minecraftpe": "minecraft.png",
+    "com.riotgames.leagueoflegends": "riotgames.svg",
+    "com.ubisoft": "ubisoft.svg",
+    "com.playstation.android": "playstation.svg",
+    "com.ea.gameeafifa14_na": "ea.svg",
+    "com.focuslock.desktop": "focuslock.png",
+    "com.focuslock": "focuslock.png"
+  },
+  "byToken": {
+    "youtube": "youtube.svg",
+    "reddit": "reddit.svg",
+    "tiktok": "tiktok.svg",
+    "musically": "tiktok.svg",
+    "twitter": "x.svg",
+    "instagram": "instagram.svg",
+    "facebook": "facebook.svg",
+    "messenger": "messenger.svg",
+    "discord": "discord.svg",
+    "telegram": "telegram.svg",
+    "whatsapp": "whatsapp.svg",
+    "signal": "signal.svg",
+    "snapchat": "snapchat.svg",
+    "pinterest": "pinterest.svg",
+    "linkedin": "linkedin.png",
+    "threads": "threads.svg",
+    "tumblr": "tumblr.svg",
+    "bluesky": "bluesky.svg",
+    "mastodon": "mastodon.svg",
+    "twitch": "twitch.svg",
+    "kick": "kick.svg",
+    "wechat": "wechat.svg",
+    "beeper": "beeper.png",
+    "spotify": "spotify.svg",
+    "youtubemusic": "youtubemusic.svg",
+    "soundcloud": "soundcloud.svg",
+    "applemusic": "applemusic.svg",
+    "netflix": "netflix.svg",
+    "disneyplus": "disneyplus.png",
+    "primevideo": "primevideo.png",
+    "hotstar": "hotstar.png",
+    "jiohotstar": "hotstar.png",
+    "hulu": "hulu.png",
+    "hbomax": "hbomax.svg",
+    "paramountplus": "paramountplus.svg",
+    "appletv": "appletv.svg",
+    "vimeo": "vimeo.svg",
+    "vlcmediaplayer": "vlcmediaplayer.svg",
+    "chatgpt": "chatgpt.png",
+    "openai": "chatgpt.png",
+    "claude": "claude.svg",
+    "anthropic": "claude.svg",
+    "gemini": "googlegemini.svg",
+    "perplexity": "perplexity.svg",
+    "deepseek": "deepseek.svg",
+    "copilot": "githubcopilot.svg",
+    "huggingface": "huggingface.svg",
+    "notebooklm": "notebooklm.svg",
+    "antigravity": "antigravity.png",
+    "google": "google.svg",
+    "gmail": "gmail.svg",
+    "googlemaps": "googlemaps.svg",
+    "googleplay": "googleplay.svg",
+    "googledrive": "googledrive.svg",
+    "googlecalendar": "googlecalendar.svg",
+    "googlephotos": "googlephotos.svg",
+    "googledocs": "googledocs.svg",
+    "googlesheets": "googlesheets.svg",
+    "googleslides": "googleslides.svg",
+    "googlemeet": "googlemeet.svg",
+    "googlechrome": "googlechrome.svg",
+    "chrome": "googlechrome.svg",
+    "microsoftedge": "microsoftedge.png",
+    "msedge": "microsoftedge.png",
+    "firefox": "firefox.svg",
+    "opera": "opera.svg",
+    "brave": "brave.svg",
+    "vivaldi": "vivaldi.svg",
+    "torbrowser": "torbrowser.svg",
+    "safari": "safari.svg",
+    "microsoft": "microsoft.png",
+    "microsoftteams": "microsoftteams.png",
+    "outlook": "microsoftoutlook.jpg",
+    "microsoftword": "microsoftword.png",
+    "microsoftexcel": "microsoftexcel.png",
+    "microsoftpowerpoint": "microsoftpowerpoint.png",
+    "onedrive": "microsoftonedrive.png",
+    "skype": "skype.png",
+    "bing": "microsoftbing.png",
+    "xbox": "xbox.png",
+    "apple": "apple.svg",
+    "icloud": "icloud.svg",
+    "appstore": "appstore.svg",
+    "github": "github.svg",
+    "gitlab": "gitlab.svg",
+    "bitbucket": "bitbucket.svg",
+    "stackoverflow": "stackoverflow.svg",
+    "visualstudiocode": "visualstudiocode.png",
+    "vscode": "visualstudiocode.png",
+    "intellijidea": "intellijidea.svg",
+    "intellij": "intellijidea.svg",
+    "androidstudio": "androidstudio.svg",
+    "xcode": "xcode.svg",
+    "docker": "docker.svg",
+    "kubernetes": "kubernetes.svg",
+    "git": "git.svg",
+    "nodedotjs": "nodedotjs.svg",
+    "nodejs": "nodedotjs.svg",
+    "python": "python.svg",
+    "slack": "slack.png",
+    "zoom": "zoom.svg",
+    "notion": "notion.svg",
+    "figma": "figma.svg",
+    "obsidian": "obsidian.svg",
+    "evernote": "evernote.svg",
+    "todoist": "todoist.svg",
+    "ticktick": "ticktick.svg",
+    "trello": "trello.svg",
+    "asana": "asana.svg",
+    "clickup": "clickup.svg",
+    "airtable": "airtable.svg",
+    "dropbox": "dropbox.svg",
+    "canva": "canva.jpg",
+    "miro": "miro.svg",
+    "linear": "linear.svg",
+    "obsstudio": "obsstudio.svg",
+    "amazon": "amazon.png",
+    "flipkart": "flipkart.png",
+    "myntra": "myntra.jpg",
+    "meesho": "meesho.png",
+    "blinkit": "blinkit.png",
+    "zomato": "zomato.svg",
+    "swiggy": "swiggy.svg",
+    "bigbasket": "bigbasket.svg",
+    "zepto": "zepto.png",
+    "phonepe": "phonepe.svg",
+    "paytm": "paytm.svg",
+    "googlepay": "googlepay.svg",
+    "cred": "cred.png",
+    "groww": "groww.png",
+    "zerodha": "zerodha.svg",
+    "jio": "jio.svg",
+    "airtel": "airtel.svg",
+    "paypal": "paypal.svg",
+    "wise": "wise.svg",
+    "binance": "binance.svg",
+    "coinbase": "coinbase.svg",
+    "stripe": "stripe.svg",
+    "ebay": "ebay.svg",
+    "etsy": "etsy.svg",
+    "wikipedia": "wikipedia.svg",
+    "steam": "steam.svg",
+    "epicgames": "epicgames.svg",
+    "roblox": "roblox.svg",
+    "minecraft": "minecraft.png",
+    "riotgames": "riotgames.svg",
+    "ubisoft": "ubisoft.svg",
+    "nintendo": "nintendo.png",
+    "playstation": "playstation.svg",
+    "electronicarts": "ea.svg",
+    "focuslock": "focuslock.png"
+  }
+}

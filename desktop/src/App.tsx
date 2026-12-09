@@ -42,6 +42,7 @@ import {
   findAutoMergeSuggestions,
   type AutoMergeSuggestion,
 } from "./autoMerge";
+import { packIconFor, packIconUrlFor } from "./targetIcons";
 import { useStrictUninstallGuard } from "./strictUninstall";
 import { MAX_STRICT_HOURS, STRICT_HOUR_OPTIONS, strictDurationLabel, strictEndError } from "./strictTiming";
 import { assertStrictSettingChange, isStrictSettingsLocked } from "./strictSettings";
@@ -4207,11 +4208,14 @@ function loadDismissedAutoMerges(storageKey: string): Set<string> {
   }
 }
 
-// Real target icons: Windows apps expose an icon through the native
-// `get_app_icon` command (resolved by executable basename; Android-synced
-// package names simply miss and fall back to the letter), websites use the
-// Google favicon service. Both render inside the existing .letter-icon box
-// so row layout never shifts.
+// Real target icons, in resolution order: (1) the curated local pack
+// (`packIconFor` over the bundled manifest — exact package/domain/name, then
+// brand-token containment), (2) websites fall back to the Google favicon
+// service at sz=128, (3) Windows apps fall back to the native `get_app_icon`
+// command (resolved by executable basename; Android-synced package names
+// simply miss), (4) the letter. All render inside the existing .letter-icon
+// box so row layout never shifts; a failed <img> hides itself (is-failed)
+// and leaves the letter.
 const appIconCache = new Map<string, string | null>();
 const appIconInFlight = new Map<string, Promise<string | null>>();
 
@@ -4269,20 +4273,53 @@ function TargetIcon({
   kind,
   iconKey,
   label,
+  groupName,
+  memberIcons,
 }: {
   kind: "app" | "website";
   iconKey: string;
   label: string;
+  /** Group rows only: pack lookup tries the group name first… */
+  groupName?: string;
+  /** …then each member in order (first pack hit wins). */
+  memberIcons?: Array<{ kind: "app" | "website"; iconKey: string; label: string }>;
 }) {
-  const appIconUrl = useAppIcon(kind === "app" ? iconKey : null);
+  let packFile: string | null = null;
+  if (groupName) {
+    packFile = packIconFor({ kind: "app", key: "", name: groupName });
+    if (!packFile && memberIcons) {
+      for (const member of memberIcons) {
+        packFile = packIconFor({
+          kind: member.kind,
+          key: member.iconKey,
+          name: member.label,
+          domain: member.kind === "website" ? member.iconKey : undefined,
+        });
+        if (packFile) break;
+      }
+    }
+  }
+  if (!packFile) {
+    packFile = packIconFor({
+      kind,
+      key: iconKey,
+      name: label,
+      domain: kind === "website" ? iconKey : undefined,
+    });
+  }
+  // The native exe-icon hook only runs when the pack missed, so pack-hit
+  // apps never pay an invoke round-trip.
+  const appIconUrl = useAppIcon(kind === "app" && !packFile ? iconKey : null);
   const [failedKey, setFailedKey] = useState<string | null>(null);
   const domain = kind === "website" ? normalizeSiteKey(iconKey) : "";
+  const packSrc = packFile ? packIconUrlFor(packFile) : null;
   const src =
-    kind === "website"
+    packSrc ??
+    (kind === "website"
       ? domain
-        ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`
+        ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128`
         : null
-      : appIconUrl;
+      : appIconUrl);
   const failed = src !== null && failedKey === `${kind}:${src}`;
   return (
     <span className="letter-icon target-icon" aria-hidden="true">
@@ -5966,6 +6003,14 @@ const BoundariesPage = memo(function BoundariesPage({
                             : ""
                         }
                         label={firstMember?.targetLabel || group.name}
+                        groupName={group.name}
+                        memberIcons={(group.members || []).map((member) => ({
+                          kind: (member.targetKind === "website"
+                            ? "website"
+                            : "app") as "app" | "website",
+                          iconKey: targetKeyFor(member.targetKind, member.targetKey),
+                          label: member.targetLabel,
+                        }))}
                       />
                       <span className="boundary-group-row-copy">
                         <strong>{group.name}</strong>

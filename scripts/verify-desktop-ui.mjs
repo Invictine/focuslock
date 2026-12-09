@@ -194,11 +194,19 @@ try {
   for (const columnKind of ["groups", "apps", "sites"]) {
     assert.ok(await page.locator(`.boundary-column[data-kind="${columnKind}"]`).isVisible(), `Wide Boundaries shows the ${columnKind} column`);
   }
-  // Real icons + right-side usage. Websites carry a Google favicon <img>
-  // over the letter fallback; fixture apps/groups use package-style keys that
-  // never resolve a native icon, so letters are expected there.
+  // Real icons + right-side usage. Resolution: local pack first (bundled
+  // /target-icons/<file>), then Google favicon (sz=128), then the native exe
+  // hook, then the letter. Fixture rows that miss the pack (Code Editor)
+  // keep the letter; pack-hit fixtures (youtube.com, Spotify, Study group's
+  // Google Docs member) render the bundled pack file.
   const youtubeFavicon = page.locator('.boundary-column[data-kind="sites"] .boundary-row', { hasText: "youtube.com" }).locator("img.target-icon-img");
-  assert.match((await youtubeFavicon.getAttribute("src")) || "", /google\.com\/s2\/favicons\?domain=youtube\.com/, "Website row shows favicon img over letter fallback");
+  assert.match((await youtubeFavicon.getAttribute("src")) || "", /^\/(target-icons\/youtube\.svg|.*google\.com\/s2\/favicons\?domain=youtube\.com&sz=128)$/, "Website row shows local pack icon (or Google favicon fallback) over letter");
+  const spotifyIcon = page.locator('.boundary-column[data-kind="apps"] .boundary-row', { hasText: "Spotify" }).locator("img.target-icon-img");
+  assert.equal(await spotifyIcon.getAttribute("src"), "/target-icons/spotify.svg", "App row resolves pack icon by package token before the exe hook");
+  const codeEditorRow = page.locator('.boundary-column[data-kind="apps"] .boundary-row', { hasText: "Code Editor" });
+  assert.equal(await codeEditorRow.locator("img.target-icon-img").count(), 0, "Pack-miss app row keeps the letter fallback (no img)");
+  const studyGroupIcon = page.locator('.boundary-column[data-kind="groups"] .boundary-row', { hasText: "Study group" }).locator("img.target-icon-img");
+  assert.equal(await studyGroupIcon.getAttribute("src"), "/target-icons/googledocs.svg", "Group row falls back to first pack-hit member icon when the group name misses");
   assert.ok(await page.locator('.boundary-column[data-kind="apps"] .boundary-row .target-icon').count() >= 1, "App rows render a target icon (letter fallback for fixture apps)");
   assert.ok(await page.locator('.boundary-column[data-kind="groups"] .boundary-row .target-icon').count() >= 1, "Group rows render a target icon (letter fallback)");
   assert.match(await page.locator('.boundary-column[data-kind="apps"] .boundary-row-usage').first().innerText(), /\S+/, "App row shows right-side usage");
@@ -228,6 +236,7 @@ try {
   await page.getByText("Auto-merged YouTube.").waitFor();
   // Auto-merged group row is plain (name + Includes); delete lives in detail.
   const youtubeRow = page.locator(".boundary-group-row", { hasText: "YouTube" });
+  assert.equal(await youtubeRow.locator("img.target-icon-img").getAttribute("src"), "/target-icons/youtube.svg", "Auto-merged group row shows pack icon matched by group name");
   assert.equal(await youtubeRow.locator(".member-chip").count(), 0, "Group row shows no member chips");
   assert.match(await youtubeRow.innerText(), /Includes \d+/, "Group row subtitle shows member count");
   await page.getByRole("button", { name: "Open YouTube details" }).click();
