@@ -4442,10 +4442,17 @@ const BoundariesPage = memo(function BoundariesPage({
   ) as any;
   const groups: TargetGroup[] = remoteGroups || EMPTY_GROUPS;
 
-  const [kind, setKind] = useState<"apps" | "sites">("apps");
-  const [q, setQ] = useState("");
-  const [debouncedQ, setDebouncedQ] = useState("");
-  const [category, setCategory] = useState("All");
+  // Boundaries columns: Groups first, then Applications and Websites. At wide
+  // widths all three columns show side by side and this only picks the narrow
+  // active column (merge-select mode overrides it, see .boundaries-columns).
+  const [kind, setKind] = useState<"groups" | "apps" | "sites">("groups");
+  const [appQ, setAppQ] = useState("");
+  const [appDebouncedQ, setAppDebouncedQ] = useState("");
+  const [appCategory, setAppCategory] = useState("All");
+  const [siteQ, setSiteQ] = useState("");
+  const [siteDebouncedQ, setSiteDebouncedQ] = useState("");
+  const [siteCategory, setSiteCategory] = useState("All");
+  const [detailGroupId, setDetailGroupId] = useState<string | null>(null);
   const [showSystem, setShowSystem] = useState(false);
   const [dialogBusy, setDialogBusy] = useState(false);
   const [groupBusy, setGroupBusy] = useState(false);
@@ -4826,11 +4833,16 @@ const BoundariesPage = memo(function BoundariesPage({
     return map;
   }, [groups]);
 
-  // Debounced (250ms) search so typing never re-filters the list per keystroke.
+  // Debounced (250ms) searches so typing never re-filters a list per keystroke.
   useEffect(() => {
-    const id = window.setTimeout(() => setDebouncedQ(q), 250);
+    const id = window.setTimeout(() => setAppDebouncedQ(appQ), 250);
     return () => window.clearTimeout(id);
-  }, [q]);
+  }, [appQ]);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => setSiteDebouncedQ(siteQ), 250);
+    return () => window.clearTimeout(id);
+  }, [siteQ]);
 
   const nativeUsage: NativeUsage[] = nativeUsageProp ?? snapshot?.usage ?? EMPTY_USAGE;
 
@@ -4928,40 +4940,44 @@ const BoundariesPage = memo(function BoundariesPage({
     return map;
   }, [nativeUsage, todayKey]);
 
-  const categories = useMemo(() => {
-    const source: { category: string }[] = kind === "apps" ? appRows : sites;
-    const distinct = [...new Set(source.map((row) => row.category).filter(Boolean))].sort();
+  const appCategories = useMemo(() => {
+    const distinct = [...new Set(appRows.map((row) => row.category).filter(Boolean))].sort();
     return ["All", "Blocked", ...distinct];
-  }, [kind, appRows, sites]);
+  }, [appRows]);
+
+  const siteCategories = useMemo(() => {
+    const distinct = [...new Set(sites.map((site) => site.category).filter(Boolean))].sort();
+    return ["All", "Blocked", ...distinct];
+  }, [sites]);
 
   const filteredApps = useMemo(() => {
-    const needle = debouncedQ.toLowerCase();
+    const needle = appDebouncedQ.toLowerCase();
     return appRows.filter((row) => {
       const matchesSearch =
         !needle ||
         row.name.toLowerCase().includes(needle) ||
         row.key.toLowerCase().includes(needle);
       const matchesCategory =
-        category === "All" ||
-        (category === "Blocked" ? row.isBlocked : row.category === category);
+        appCategory === "All" ||
+        (appCategory === "Blocked" ? row.isBlocked : row.category === appCategory);
       const matchesSystem = showSystem || !row.system || row.isBlocked;
       return matchesSearch && matchesCategory && matchesSystem;
     });
-  }, [appRows, debouncedQ, category, showSystem]);
+  }, [appRows, appDebouncedQ, appCategory, showSystem]);
 
   const filteredSites = useMemo(() => {
-    const needle = debouncedQ.toLowerCase();
+    const needle = siteDebouncedQ.toLowerCase();
     return sites.filter((site) => {
       const matchesSearch =
         !needle ||
         site.domain.toLowerCase().includes(needle) ||
         site.displayName.toLowerCase().includes(needle);
       const matchesCategory =
-        category === "All" ||
-        (category === "Blocked" ? site.isBlocked : site.category === category);
+        siteCategory === "All" ||
+        (siteCategory === "Blocked" ? site.isBlocked : site.category === siteCategory);
       return matchesSearch && matchesCategory;
     });
-  }, [sites, debouncedQ, category]);
+  }, [sites, siteDebouncedQ, siteCategory]);
 
   const blockedAppCount = useMemo(
     () => appRows.filter((row) => row.isBlocked).length,
@@ -5030,11 +5046,8 @@ const BoundariesPage = memo(function BoundariesPage({
     }));
   }
 
-  function changeKind(next: "apps" | "sites") {
+  function changeKind(next: "groups" | "apps" | "sites") {
     setKind(next);
-    setQ("");
-    setDebouncedQ("");
-    setCategory("All");
     setToast(null);
   }
 
@@ -5486,9 +5499,10 @@ const BoundariesPage = memo(function BoundariesPage({
       setShowAddSite(false);
       setSiteInput("");
       setSiteError(null);
-      setQ("");
-      setDebouncedQ("");
-      setCategory("All");
+      setSiteQ("");
+      setSiteDebouncedQ("");
+      setSiteCategory("All");
+      setKind("sites");
       await applyNative(appRows, nextSites);
       showNotice(`Added ${normalized}.`);
     } catch (e) {
@@ -5512,6 +5526,46 @@ const BoundariesPage = memo(function BoundariesPage({
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sites, strictActive, boundariesLock, appRows]);
+
+  // Group detail dialog state, derived live from the group list so Block/Limit
+  // toggles inside reflect immediately (and a deleted group closes it).
+  const detailGroup = detailGroupId
+    ? groups.find((group) => group.groupId === detailGroupId)
+    : undefined;
+  const detailBlockState = detailGroup
+    ? groupBlockState(detailGroup)
+    : { allBlocked: false, mixed: false };
+  const detailStats = detailGroup
+    ? groupSummaryById.get(detailGroup.groupId)
+    : undefined;
+  const detailLimit = Number(detailGroup?.dailyLimitMinutes) || 0;
+  const detailLimitOn = detailLimit > 0 && detailGroup?.limitEnabled !== false;
+  const detailUsedSeconds = Number(detailStats?.trackedSeconds) || 0;
+  const detailExceeded =
+    detailLimitOn && detailUsedSeconds >= detailLimit * 60;
+
+  function detailMemberState(member: TargetGroupMember) {
+    const key = memberKeyOf(member);
+    if (member.targetKind === "app") {
+      const row = appRows.find(
+        (item) => memberKeyOf(groupMemberFromApp(item)) === key,
+      );
+      return row
+        ? row.isBlocked
+          ? "Blocked"
+          : "Allowed"
+        : "Not on this device";
+    }
+    const site = sites.find(
+      (item) => memberKeyOf(groupMemberFromSite(item)) === key,
+    );
+    return site
+      ? site.isBlocked
+        ? "Blocked"
+        : "Allowed"
+      : "Not on this device";
+  }
+
   return (
     <div className="page">
       <header className="page-header">
@@ -5531,278 +5585,13 @@ const BoundariesPage = memo(function BoundariesPage({
         </p>
       )}
 
-      <section className="settings-group group-section">
-        <div className="section-heading">
-          <div>
-            <p className="section-label">Merged buckets</p>
-            <h2>Groups</h2>
-          </div>
-          <div className="group-heading-actions">
-            <button
-              type="button"
-              className={`secondary-button ${selectMode ? "active" : ""}`}
-              onClick={() => {
-                setSelectMode((value) => !value);
-              }}
-            >
-              <Icon name="check" />
-              {selectMode ? "Done selecting" : "Merge selected"}
-            </button>
-            <button
-              type="button"
-              className="primary-button"
-              disabled={groupBusy || strictActive}
-              onClick={() => openCreateGroup()}
-            >
-              <Icon name="plus" /> New group
-            </button>
-          </div>
-        </div>
-        <p className="group-hint">
-          Merge an app and a website — or several targets — into one bucket with
-          a single daily limit shared across every device. A target can belong to
-          one group only.
-        </p>
-
-        {(autoMergeSuggestions.length > 0 || autoMergeEnabled) && (
-          <div className="auto-merge-panel">
-            <div className="auto-merge-head">
-              <div>
-                <strong>
-                  {autoMergeSuggestions.length > 0
-                    ? `${autoMergeSuggestions.length} similar app/website ${
-                        autoMergeSuggestions.length === 1 ? "match" : "matches"
-                      } found`
-                    : "Auto-merge is active"}
-                </strong>
-                <p>
-                  {autoMergeSuggestions.length > 0
-                    ? "Combine matching apps and websites like Instagram + instagram.com into one shared bucket."
-                    : "New matching apps and websites will merge automatically when detected."}
-                </p>
-              </div>
-              <div className="auto-merge-actions">
-                <label className="auto-merge-toggle">
-                  <span>Auto-merge new</span>
-                  <button
-                    type="button"
-                    className={`switch ${autoMergeEnabled ? "on" : ""}`}
-                    role="switch"
-                    aria-checked={autoMergeEnabled}
-                    aria-label="Auto-merge new matching apps and websites"
-                    disabled={strictActive}
-                    onClick={toggleAutoMergeEnabled}
-                  >
-                    <span />
-                  </button>
-                </label>
-                {autoMergeSuggestions.length > 0 && (
-                  <button
-                    type="button"
-                    className="primary-button"
-                    disabled={groupBusy || strictActive}
-                    onClick={() => void applyAutoMerges(autoMergeSuggestions)}
-                  >
-                    <Icon name="check" />
-                    {autoMergeSuggestions.length > 1
-                      ? `Auto-merge all (${autoMergeSuggestions.length})`
-                      : "Auto-merge"}
-                  </button>
-                )}
-              </div>
-            </div>
-            {autoMergeSuggestions.length > 0 && (
-              <div className="auto-merge-list">
-                {autoMergeSuggestions.map((suggestion) => (
-                  <div className="auto-merge-row" key={suggestion.signature}>
-                    <div className="auto-merge-copy">
-                      <strong>
-                        {suggestion.name}
-                        {suggestion.targetGroupName && (
-                          <span className="merge-badge">
-                            add to {suggestion.targetGroupName}
-                          </span>
-                        )}
-                      </strong>
-                      <div className="chip-row">
-                        {suggestion.members.map((member) => (
-                          <span
-                            className={`member-chip ${member.targetKind}`}
-                            key={memberKeyOf(member)}
-                            title={member.targetKey}
-                          >
-                            <Icon
-                              name={
-                                member.targetKind === "website"
-                                  ? "globe"
-                                  : "monitor"
-                              }
-                              size={14}
-                            />
-                            {member.targetLabel}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="auto-merge-row-actions">
-                      <button
-                        type="button"
-                        className="secondary-button"
-                        disabled={groupBusy || strictActive}
-                        onClick={() => void applyAutoMerges([suggestion])}
-                      >
-                        Merge
-                      </button>
-                      <button
-                        type="button"
-                        className="site-delete"
-                        onClick={() => dismissAutoMerge(suggestion)}
-                        aria-label={`Dismiss ${suggestion.name} auto-merge suggestion`}
-                      >
-                        ×
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {groups.length ? (
-          <div className="group-list">
-            {groups.map((group) => {
-              const stats = groupSummaryById.get(group.groupId);
-              const limit = Number(group.dailyLimitMinutes) || 0;
-              const limitOn = limit > 0 && group.limitEnabled !== false;
-              const usedSeconds = Number(stats?.trackedSeconds) || 0;
-              const exceeded = limitOn && usedSeconds >= limit * 60;
-              const { allBlocked, mixed } = groupBlockState(group);
-              return (
-                <article className="group-card" key={group.groupId}>
-                  <div className="group-card-head">
-                    <div>
-                      <strong>{group.name}</strong>
-                      <p>
-                        {fmt(usedSeconds)} tracked
-                        {statsSummary === todayUsage ? " today" : ""} ·{" "}
-                        {group.members.length} member
-                        {group.members.length === 1 ? "" : "s"} ·{" "}
-                        {limitOn ? `${limit}m/day limit` : "no limit"}
-                      </p>
-                    </div>
-                    <div className="group-card-actions">
-                      {exceeded && (
-                        <span className="limit-pill exceeded">
-                          limit reached
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        className={
-                          "switch" +
-                          (allBlocked ? " on" : "") +
-                          (mixed ? " mixed" : "")
-                        }
-                        role="switch"
-                        aria-checked={allBlocked}
-                        aria-label={`Block all in ${group.name}`}
-                        title={
-                          mixed
-                            ? `Some members of ${group.name} are blocked — click to block all`
-                            : `Block all in ${group.name}`
-                        }
-                        onClick={() => toggleGroupBlock(group, !allBlocked)}
-                      >
-                        <span />
-                      </button>
-                      {limit > 0 && (
-                        <button
-                          type="button"
-                          className={`switch ${limitOn ? "on" : ""}`}
-                          role="switch"
-                          aria-checked={limitOn}
-                          aria-label={`Daily limit for ${group.name}`}
-                          title={
-                            limitOn
-                              ? `Pause the ${limit}m/day limit for ${group.name}`
-                              : `Resume the ${limit}m/day limit for ${group.name}`
-                          }
-                          disabled={groupBusy || strictActive}
-                          onClick={() => {
-                            void persistGroups(
-                              groups.map((item) =>
-                                item.groupId === group.groupId
-                                  ? { ...item, limitEnabled: !limitOn }
-                                  : item,
-                              ),
-                              limitOn
-                                ? `Daily limit paused for "${group.name}".`
-                                : `Daily limit resumed for "${group.name}".`,
-                            );
-                          }}
-                        >
-                          <span />
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="secondary-button"
-                        disabled={groupBusy || strictActive}
-                        onClick={() => openEditGroup(group)}
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        className="site-delete"
-                        disabled={groupBusy || strictActive}
-                        onClick={() => deleteGroup(group)}
-                        aria-label={`Delete ${group.name}`}
-                      >
-                        ×
-                      </button>
-                    </div>
-                  </div>
-                  <div className="chip-row">
-                    {group.members.map((member) => {
-                      const key = memberKeyOf(member);
-                      const stat = (stats?.members || []).find(
-                        (entry: any) => memberKeyOf(entry) === key,
-                      );
-                      return (
-                        <span
-                          className={`member-chip ${member.targetKind}`}
-                          key={key}
-                          title={member.targetKey}
-                        >
-                          <Icon
-                            name={
-                              member.targetKind === "website"
-                                ? "globe"
-                                : "monitor"
-                            }
-                            size={14}
-                          />
-                          {member.targetLabel}
-                          {stat ? ` · ${fmt(stat.trackedSeconds)}` : ""}
-                        </span>
-                      );
-                    })}
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        ) : !autoMergeSuggestions.length ? (
-          <EmptyState
-            title="No merged buckets yet"
-            body="Use Merge selected on the lists below, or create a group, to combine an app and a website under one daily limit."
-          />
-        ) : null}
-      </section>
-
-      <div className="segment">
+      <div className="segment boundaries-segment">
+        <button
+          className={kind === "groups" ? "active" : ""}
+          onClick={() => changeKind("groups")}
+        >
+          Groups <span className="tab-count">{groups.length}</span>
+        </button>
         <button
           className={kind === "apps" ? "active" : ""}
           onClick={() => changeKind("apps")}
@@ -5815,124 +5604,6 @@ const BoundariesPage = memo(function BoundariesPage({
         >
           Websites <span className="tab-count">{blockedSiteCount}</span>
         </button>
-      </div>
-
-      <div className="boundary-toolbar">
-        <label className="search">
-          <Icon name="search" />
-          <input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder={kind === "apps" ? "Search apps" : "Search websites"}
-            aria-label={kind === "apps" ? "Search apps" : "Search websites"}
-          />
-          {q && (
-            <button
-              type="button"
-              className="search-clear"
-              onClick={() => {
-                setQ("");
-                setDebouncedQ("");
-              }}
-              aria-label="Clear search"
-            >
-              ×
-            </button>
-          )}
-        </label>
-        {kind === "sites" && (
-          <button
-            type="button"
-            className="primary-button add-site-button"
-            disabled={dialogBusy}
-            title={strictActive ? "Add this website as a blocked boundary during Strict Mode" : undefined}
-            onClick={() => {
-              setSiteError(null);
-              setShowAddSite(true);
-            }}
-          >
-            <Icon name="plus" />
-            Add Website
-          </button>
-        )}
-      </div>
-
-      <div className="boundary-controls-bar">
-        <div className="category-row">
-          {categories.map((cat) => (
-            <button
-              type="button"
-              key={cat}
-              className={`filter-chip ${category === cat ? "active" : ""}`}
-              onClick={() => setCategory(cat)}
-            >
-              {cat}
-            </button>
-          ))}
-        </div>
-        <div className="preset-row">
-          <button
-            type="button"
-            className="preset-chip social"
-            onClick={() =>
-              kind === "apps"
-                ? blockAppsInCategories(["Social", "Social Media"], "Social")
-                : blockSitesInCategories(["Social", "Social Media"], "Social")
-            }
-          >
-            Block All Social
-          </button>
-          <button
-            type="button"
-            className="preset-chip video"
-            onClick={() =>
-              kind === "apps"
-                ? blockAppsInCategories(["Entertainment", "Video"], "Video")
-                : blockSitesInCategories(["Entertainment", "Video"], "Video")
-            }
-          >
-            Block All Video
-          </button>
-          <button
-            type="button"
-            className="preset-chip"
-            disabled={boundariesLock || strictActive}
-            title={
-              strictActive
-                ? "Strict Mode keeps boundaries until the commitment ends"
-                : boundariesLock
-                ? "Boundaries Lock is ON — turn it off in Settings"
-                : "Unblock every blocked app or website"
-            }
-            onClick={() => (kind === "apps" ? unblockAllApps() : unblockAllSites())}
-          >
-            Unblock All
-          </button>
-        </div>
-      </div>
-
-      <div className="boundary-meta">
-        <span>
-          {kind === "apps"
-            ? `Showing ${filteredApps.length} of ${appRows.length} apps`
-            : `Showing ${filteredSites.length} of ${sites.length} sites`}
-        </span>
-        {kind === "apps" && (
-          <div className="system-toggle">
-            <span>System</span>
-            <button
-              type="button"
-              className={`switch ${showSystem ? "on" : ""}`}
-              role="switch"
-              aria-checked={showSystem}
-              aria-label="Show system and idle apps"
-              title="Desktop has no Android system flag. This hides apps seen only by the Windows tracker with no tracked time today."
-              onClick={() => setShowSystem((value) => !value)}
-            >
-              <span />
-            </button>
-          </div>
-        )}
       </div>
 
       {selectMode && (
@@ -5965,6 +5636,13 @@ const BoundariesPage = memo(function BoundariesPage({
             <button
               type="button"
               className="secondary-button"
+              onClick={() => setSelectMode(false)}
+            >
+              Done selecting
+            </button>
+            <button
+              type="button"
+              className="secondary-button"
               disabled={!selectedMembers.length}
               onClick={() => setSelectedMembers([])}
             >
@@ -5982,9 +5660,309 @@ const BoundariesPage = memo(function BoundariesPage({
         </div>
       )}
 
-      <div className="boundary-list">
-        {kind === "apps"
-          ? filteredApps.map((row) => {
+      <div className={`boundaries-columns ${selectMode ? "selecting" : ""}`}>
+        <section
+          className="boundary-column"
+          data-kind="groups"
+          data-active={kind === "groups"}
+        >
+          <div className="boundary-column-head">
+            <div>
+              <p className="section-label">Merged buckets</p>
+              <h2>Groups</h2>
+            </div>
+            <div className="group-heading-actions">
+              {!selectMode && (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => setSelectMode(true)}
+                >
+                  <Icon name="check" />
+                  Merge selected
+                </button>
+              )}
+              <button
+                type="button"
+                className="primary-button"
+                disabled={groupBusy || strictActive}
+                onClick={() => openCreateGroup()}
+              >
+                <Icon name="plus" /> New group
+              </button>
+            </div>
+          </div>
+          <p className="group-hint">
+            Merge an app and a website — or several targets — into one bucket with
+            a single daily limit shared across every device. A target can belong to
+            one group only.
+          </p>
+
+          {(autoMergeSuggestions.length > 0 || autoMergeEnabled) && (
+            <div className="auto-merge-panel">
+              <div className="auto-merge-head">
+                <div>
+                  <strong>
+                    {autoMergeSuggestions.length > 0
+                      ? `${autoMergeSuggestions.length} similar app/website ${
+                          autoMergeSuggestions.length === 1 ? "match" : "matches"
+                        } found`
+                      : "Auto-merge is active"}
+                  </strong>
+                  <p>
+                    {autoMergeSuggestions.length > 0
+                      ? "Combine matching apps and websites like Instagram + instagram.com into one shared bucket."
+                      : "New matching apps and websites will merge automatically when detected."}
+                  </p>
+                </div>
+                <div className="auto-merge-actions">
+                  <label className="auto-merge-toggle">
+                    <span>Auto-merge new</span>
+                    <button
+                      type="button"
+                      className={`switch ${autoMergeEnabled ? "on" : ""}`}
+                      role="switch"
+                      aria-checked={autoMergeEnabled}
+                      aria-label="Auto-merge new matching apps and websites"
+                      disabled={strictActive}
+                      onClick={toggleAutoMergeEnabled}
+                    >
+                      <span />
+                    </button>
+                  </label>
+                  {autoMergeSuggestions.length > 0 && (
+                    <button
+                      type="button"
+                      className="primary-button"
+                      disabled={groupBusy || strictActive}
+                      onClick={() => void applyAutoMerges(autoMergeSuggestions)}
+                    >
+                      <Icon name="check" />
+                      {autoMergeSuggestions.length > 1
+                        ? `Auto-merge all (${autoMergeSuggestions.length})`
+                        : "Auto-merge"}
+                    </button>
+                  )}
+                </div>
+              </div>
+              {autoMergeSuggestions.length > 0 && (
+                <div className="auto-merge-list">
+                  {autoMergeSuggestions.map((suggestion) => (
+                    <div className="auto-merge-row" key={suggestion.signature}>
+                      <div className="auto-merge-copy">
+                        <strong>
+                          {suggestion.name}
+                          {suggestion.targetGroupName && (
+                            <span className="merge-badge">
+                              add to {suggestion.targetGroupName}
+                            </span>
+                          )}
+                        </strong>
+                        <div className="chip-row">
+                          {suggestion.members.map((member) => (
+                            <span
+                              className={`member-chip ${member.targetKind}`}
+                              key={memberKeyOf(member)}
+                              title={member.targetKey}
+                            >
+                              <Icon
+                                name={
+                                  member.targetKind === "website"
+                                    ? "globe"
+                                    : "monitor"
+                                }
+                                size={14}
+                              />
+                              {member.targetLabel}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="auto-merge-row-actions">
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          disabled={groupBusy || strictActive}
+                          onClick={() => void applyAutoMerges([suggestion])}
+                        >
+                          Merge
+                        </button>
+                        <button
+                          type="button"
+                          className="site-delete"
+                          onClick={() => dismissAutoMerge(suggestion)}
+                          aria-label={`Dismiss ${suggestion.name} auto-merge suggestion`}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {groups.length ? (
+            <div className="boundary-list boundary-group-list">
+              {groups.map((group) => {
+                const { allBlocked, mixed } = groupBlockState(group);
+                return (
+                  <article
+                    className={`boundary-row boundary-group-row ${selectMode ? "selecting" : ""}`}
+                    key={group.groupId}
+                  >
+                    <button
+                      type="button"
+                      className="boundary-group-row-main"
+                      disabled={selectMode}
+                      aria-haspopup="dialog"
+                      aria-label={`Open ${group.name} details`}
+                      onClick={() => setDetailGroupId(group.groupId)}
+                    >
+                      <span className="letter-icon">
+                        {group.name.charAt(0).toUpperCase()}
+                      </span>
+                      <span className="boundary-group-row-copy">
+                        <strong>{group.name}</strong>
+                        <p>{`Includes ${group.members.length}`}</p>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className={
+                        "switch" +
+                        (allBlocked ? " on" : "") +
+                        (mixed ? " mixed" : "")
+                      }
+                      role="switch"
+                      aria-checked={allBlocked}
+                      aria-label={`Block all in ${group.name}`}
+                      title={
+                        mixed
+                          ? `Some members of ${group.name} are blocked — click to block all`
+                          : `Block all in ${group.name}`
+                      }
+                      disabled={selectMode}
+                      onClick={() => toggleGroupBlock(group, !allBlocked)}
+                    >
+                      <span />
+                    </button>
+                  </article>
+                );
+              })}
+            </div>
+          ) : !autoMergeSuggestions.length ? (
+            <div className="boundary-list boundary-group-list">
+              <EmptyState
+                title="No merged buckets yet"
+                body="Select apps and websites, then choose Merge selected or New group above to combine an app and a website under one daily limit."
+              />
+            </div>
+          ) : null}
+        </section>
+
+        <section
+          className="boundary-column"
+          data-kind="apps"
+          data-active={kind === "apps"}
+        >
+          <div className="boundary-column-head">
+            <h2>Applications</h2>
+            <span className="tab-count">{blockedAppCount}</span>
+          </div>
+          <div className="boundary-toolbar">
+            <label className="search">
+              <Icon name="search" />
+              <input
+                value={appQ}
+                onChange={(e) => setAppQ(e.target.value)}
+                placeholder="Search apps"
+                aria-label="Search apps"
+              />
+              {appQ && (
+                <button
+                  type="button"
+                  className="search-clear"
+                  onClick={() => {
+                    setAppQ("");
+                    setAppDebouncedQ("");
+                  }}
+                  aria-label="Clear app search"
+                >
+                  ×
+                </button>
+              )}
+            </label>
+          </div>
+          <div className="boundary-controls-bar">
+            <div className="category-row">
+              {appCategories.map((cat) => (
+                <button
+                  type="button"
+                  key={cat}
+                  className={`filter-chip ${appCategory === cat ? "active" : ""}`}
+                  onClick={() => setAppCategory(cat)}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+            <div className="preset-row">
+              <button
+                type="button"
+                className="preset-chip social"
+                onClick={() => blockAppsInCategories(["Social", "Social Media"], "Social")}
+              >
+                Block All Social
+              </button>
+              <button
+                type="button"
+                className="preset-chip video"
+                onClick={() =>
+                  blockAppsInCategories(["Entertainment", "Video"], "Video")
+                }
+              >
+                Block All Video
+              </button>
+              <button
+                type="button"
+                className="preset-chip"
+                disabled={boundariesLock || strictActive}
+                title={
+                  strictActive
+                    ? "Strict Mode keeps boundaries until the commitment ends"
+                    : boundariesLock
+                    ? "Boundaries Lock is ON — turn it off in Settings"
+                    : "Unblock every blocked app"
+                }
+                onClick={() => void unblockAllApps()}
+              >
+                Unblock All
+              </button>
+            </div>
+          </div>
+          <div className="boundary-meta">
+            <span>
+              {`Showing ${filteredApps.length} of ${appRows.length} apps`}
+            </span>
+            <div className="system-toggle">
+              <span>System</span>
+              <button
+                type="button"
+                className={`switch ${showSystem ? "on" : ""}`}
+                role="switch"
+                aria-checked={showSystem}
+                aria-label="Show system and idle apps"
+                title="Desktop has no Android system flag. This hides apps seen only by the Windows tracker with no tracked time today."
+                onClick={() => setShowSystem((value) => !value)}
+              >
+                <span />
+              </button>
+            </div>
+          </div>
+          <div className="boundary-list">
+            {filteredApps.map((row) => {
               const member = groupMemberFromApp(row);
               const key = memberKeyOf(member);
               const owner = memberOwnerByKey.get(key);
@@ -6001,8 +5979,118 @@ const BoundariesPage = memo(function BoundariesPage({
                   onToggleApp={toggleApp}
                 />
               );
-            })
-          : filteredSites.map((site) => {
+            })}
+            {!filteredApps.length && (
+              <EmptyState
+                title="No apps match"
+                body="Try a different search or category, or turn on the System toggle."
+              />
+            )}
+          </div>
+        </section>
+
+        <section
+          className="boundary-column"
+          data-kind="sites"
+          data-active={kind === "sites"}
+        >
+          <div className="boundary-column-head">
+            <h2>Websites</h2>
+            <span className="tab-count">{blockedSiteCount}</span>
+          </div>
+          <div className="boundary-toolbar">
+            <label className="search">
+              <Icon name="search" />
+              <input
+                value={siteQ}
+                onChange={(e) => setSiteQ(e.target.value)}
+                placeholder="Search websites"
+                aria-label="Search websites"
+              />
+              {siteQ && (
+                <button
+                  type="button"
+                  className="search-clear"
+                  onClick={() => {
+                    setSiteQ("");
+                    setSiteDebouncedQ("");
+                  }}
+                  aria-label="Clear website search"
+                >
+                  ×
+                </button>
+              )}
+            </label>
+            <button
+              type="button"
+              className="primary-button add-site-button"
+              disabled={dialogBusy}
+              title={strictActive ? "Add this website as a blocked boundary during Strict Mode" : undefined}
+              onClick={() => {
+                setSiteError(null);
+                setShowAddSite(true);
+              }}
+            >
+              <Icon name="plus" />
+              Add Website
+            </button>
+          </div>
+          <div className="boundary-controls-bar">
+            <div className="category-row">
+              {siteCategories.map((cat) => (
+                <button
+                  type="button"
+                  key={cat}
+                  className={`filter-chip ${siteCategory === cat ? "active" : ""}`}
+                  onClick={() => setSiteCategory(cat)}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+            <div className="preset-row">
+              <button
+                type="button"
+                className="preset-chip social"
+                onClick={() =>
+                  blockSitesInCategories(["Social", "Social Media"], "Social")
+                }
+              >
+                Block All Social
+              </button>
+              <button
+                type="button"
+                className="preset-chip video"
+                onClick={() =>
+                  blockSitesInCategories(["Entertainment", "Video"], "Video")
+                }
+              >
+                Block All Video
+              </button>
+              <button
+                type="button"
+                className="preset-chip"
+                disabled={boundariesLock || strictActive}
+                title={
+                  strictActive
+                    ? "Strict Mode keeps boundaries until the commitment ends"
+                    : boundariesLock
+                    ? "Boundaries Lock is ON — turn it off in Settings"
+                    : "Unblock every blocked website"
+                }
+                onClick={() => void unblockAllSites()}
+              >
+                Unblock All
+              </button>
+            </div>
+          </div>
+          <div className="boundary-meta">
+            <span>
+              {`Showing ${filteredSites.length} of ${sites.length} sites`}
+            </span>
+          </div>
+          <div className="boundary-list">
+            {filteredSites.map((site) => {
               const member = groupMemberFromSite(site);
               const key = memberKeyOf(member);
               const owner = memberOwnerByKey.get(key);
@@ -6022,22 +6110,18 @@ const BoundariesPage = memo(function BoundariesPage({
                 />
               );
             })}
-        {kind === "apps" && !filteredApps.length && (
-          <EmptyState
-            title="No apps match"
-            body="Try a different search or category, or turn on the System toggle."
-          />
-        )}
-        {kind === "sites" && !filteredSites.length && (
-          <EmptyState
-            title={sites.length ? "No websites match" : "No websites yet"}
-            body={
-              sites.length
-                ? "Try a different search or category."
-                : "Add the first website you want FocusLock to block."
-            }
-          />
-        )}
+            {!filteredSites.length && (
+              <EmptyState
+                title={sites.length ? "No websites match" : "No websites yet"}
+                body={
+                  sites.length
+                    ? "Try a different search or category."
+                    : "Add the first website you want FocusLock to block."
+                }
+              />
+            )}
+          </div>
+        </section>
       </div>
 
       <div className="boundary-toast-region" aria-live="polite">
@@ -6058,6 +6142,168 @@ const BoundariesPage = memo(function BoundariesPage({
           </div>
         )}
       </div>
+
+      {detailGroup && (
+        <div
+          className="boundary-dialog-backdrop"
+          role="presentation"
+          onClick={() => !groupBusy && setDetailGroupId(null)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && !groupBusy) {
+              e.preventDefault();
+              setDetailGroupId(null);
+            }
+          }}
+        >
+          <div
+            className="boundary-dialog group-detail-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Group details"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2>{detailGroup.name}</h2>
+            <p>
+              {`Includes ${detailGroup.members.length} · ${fmt(detailUsedSeconds)} tracked${statsSummary === todayUsage ? " today" : ""}`}
+            </p>
+            <div className="group-detail-members">
+              {detailGroup.members.map((member) => {
+                const state = detailMemberState(member);
+                const tracked = trackedSecondsByMember.get(memberKeyOf(member));
+                return (
+                  <div className="group-detail-member" key={memberKeyOf(member)}>
+                    <span className="letter-icon" aria-hidden="true">
+                      <Icon
+                        name={member.targetKind === "website" ? "globe" : "monitor"}
+                        size={14}
+                      />
+                    </span>
+                    <span className="group-detail-member-main">
+                      <strong>{member.targetLabel}</strong>
+                      <small>
+                        {member.targetKind === "website" ? "Website" : "App"}
+                        {tracked ? ` · ${fmt(tracked)} tracked` : ""}
+                      </small>
+                    </span>
+                    <span
+                      className={`group-detail-state ${state === "Blocked" ? "blocked" : ""}`}
+                    >
+                      {state}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="group-detail-row">
+              <span>
+                <strong>Block all members</strong>
+                <small>One switch for the whole merged group</small>
+              </span>
+              <button
+                type="button"
+                className={
+                  "switch" +
+                  (detailBlockState.allBlocked ? " on" : "") +
+                  (detailBlockState.mixed ? " mixed" : "")
+                }
+                role="switch"
+                aria-checked={detailBlockState.allBlocked}
+                aria-label={`Block all in ${detailGroup.name}`}
+                title={
+                  detailBlockState.mixed
+                    ? `Some members of ${detailGroup.name} are blocked — click to block all`
+                    : `Block all in ${detailGroup.name}`
+                }
+                onClick={() =>
+                  toggleGroupBlock(detailGroup, !detailBlockState.allBlocked)
+                }
+              >
+                <span />
+              </button>
+            </div>
+            {detailLimit > 0 ? (
+              <div className="group-detail-row">
+                <span>
+                  <strong>Daily limit</strong>
+                  <small>
+                    {detailLimit}m/day
+                    {detailLimitOn ? "" : " · paused"}
+                    {detailExceeded ? " · limit reached" : ""}
+                  </small>
+                </span>
+                <button
+                  type="button"
+                  className={`switch ${detailLimitOn ? "on" : ""}`}
+                  role="switch"
+                  aria-checked={detailLimitOn}
+                  aria-label={`Daily limit for ${detailGroup.name}`}
+                  title={
+                    detailLimitOn
+                      ? `Pause the ${detailLimit}m/day limit for ${detailGroup.name}`
+                      : `Resume the ${detailLimit}m/day limit for ${detailGroup.name}`
+                  }
+                  disabled={groupBusy || strictActive}
+                  onClick={() => {
+                    void persistGroups(
+                      groups.map((item) =>
+                        item.groupId === detailGroup.groupId
+                          ? { ...item, limitEnabled: !detailLimitOn }
+                          : item,
+                      ),
+                      detailLimitOn
+                        ? `Daily limit paused for "${detailGroup.name}".`
+                        : `Daily limit resumed for "${detailGroup.name}".`,
+                    );
+                  }}
+                >
+                  <span />
+                </button>
+              </div>
+            ) : (
+              <div className="group-detail-row">
+                <span>
+                  <strong>Daily limit</strong>
+                  <small>No shared daily limit for this group</small>
+                </span>
+                <span className="group-detail-state">No limit</span>
+              </div>
+            )}
+            <div className="dialog-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={groupBusy}
+                onClick={() => setDetailGroupId(null)}
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={groupBusy || strictActive}
+                onClick={() => {
+                  setDetailGroupId(null);
+                  openEditGroup(detailGroup);
+                }}
+              >
+                Edit
+              </button>
+              <button
+                type="button"
+                className="danger-button"
+                disabled={groupBusy || strictActive}
+                aria-label={`Delete ${detailGroup.name}`}
+                onClick={() => {
+                  setDetailGroupId(null);
+                  deleteGroup(detailGroup);
+                }}
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showAddSite && (
         <div

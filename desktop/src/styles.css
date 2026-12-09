@@ -2006,6 +2006,190 @@ input[type="range"] {
   font-size: 12px;
 }
 
+/* Boundaries columns: Groups / Applications / Websites.
+   Narrow: the segmented control shows one column at a time. Merge-select mode
+   forces Applications + Websites stacked (Groups hidden) regardless of tab.
+   Wide: all three columns sit side by side and the segmented control hides. */
+.boundaries-segment {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  max-width: 560px;
+}
+
+.boundaries-segment button {
+  min-width: 0;
+}
+
+.boundaries-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.boundary-column {
+  display: none;
+  min-width: 0;
+}
+
+.boundary-column[data-active="true"] {
+  display: block;
+}
+
+.boundaries-columns.selecting .boundary-column {
+  display: none;
+}
+
+.boundaries-columns.selecting .boundary-column[data-kind="apps"],
+.boundaries-columns.selecting .boundary-column[data-kind="sites"] {
+  display: block;
+}
+
+@media (min-width: 1100px) {
+  .boundaries-segment {
+    display: none;
+  }
+
+  .boundaries-columns {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .boundary-column,
+  .boundaries-columns.selecting .boundary-column {
+    display: block;
+  }
+}
+
+.boundary-column-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.boundary-column-head h2 {
+  margin: 2px 0 0;
+  color: var(--fl-on-surface);
+  font-size: 16px;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  font-weight: 600;
+}
+
+.boundary-column .boundary-toolbar {
+  margin-top: 0;
+}
+
+.boundary-column .search {
+  min-width: 0;
+}
+
+/* Group rows reuse the boundary-row look; the main area is a reset button
+   that opens the group detail dialog. */
+.boundary-group-row-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.boundary-group-row-main:disabled {
+  cursor: default;
+}
+
+.boundary-group-row-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Group detail dialog */
+.group-detail-members {
+  display: grid;
+  border: 1px solid var(--fl-border-subtle);
+  border-radius: var(--fl-r-panel);
+  overflow: hidden;
+}
+
+.group-detail-member {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--fl-border-subtle);
+  background: var(--fl-surface-container-low);
+}
+
+.group-detail-member:last-child {
+  border-bottom: 0;
+}
+
+.group-detail-member-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.group-detail-member-main strong {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--fl-on-surface);
+  font-size: 13px;
+}
+
+.group-detail-member-main small {
+  display: block;
+  margin-top: 1px;
+  color: var(--fl-on-surface-variant);
+  font-size: 11px;
+}
+
+.group-detail-state {
+  flex: none;
+  color: var(--fl-on-surface-variant);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.group-detail-state.blocked {
+  color: var(--fl-accent);
+}
+
+.group-detail-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--fl-border-subtle);
+  border-radius: var(--fl-r-panel);
+  background: var(--fl-surface-container-low);
+}
+
+.group-detail-row > span:first-child {
+  min-width: 0;
+}
+
+.group-detail-row strong {
+  display: block;
+  color: var(--fl-on-surface);
+  font-size: 13px;
+}
+
+.group-detail-row small {
+  display: block;
+  margin-top: 1px;
+  color: var(--fl-on-surface-variant);
+  font-size: 11px;
+}
+
 .boundary-notice {
   margin: 10px 0 0;
   padding: 9px 12px;

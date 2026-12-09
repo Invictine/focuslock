@@ -188,8 +188,12 @@ try {
 
   // Boundaries app/site, zero-jank toggle stability, auto-merge, and add-site dialog.
   await page.getByRole("button", { name: "Boundaries", exact: true }).click();
-  assert.ok(await page.getByRole("button", { name: /Applications/ }).count());
-  await page.getByRole("button", { name: "Websites" }).click();
+  assert.equal(await page.locator(".boundaries-segment button").count(), 3, "Boundaries segmented control has Groups/Applications/Websites buttons");
+  // Wide viewport (1280px): segmented control hidden, all three columns visible.
+  assert.equal(await page.locator(".boundaries-segment").isVisible(), false, "Segmented control is hidden at wide Boundaries viewport");
+  for (const columnKind of ["groups", "apps", "sites"]) {
+    assert.ok(await page.locator(`.boundary-column[data-kind="${columnKind}"]`).isVisible(), `Wide Boundaries shows the ${columnKind} column`);
+  }
   const youtubeSwitch = page.getByRole("button", { name: /Allow youtube\.com|Block youtube\.com/ });
   await youtubeSwitch.scrollIntoViewIfNeeded();
   const beforeBox = await youtubeSwitch.boundingBox();
@@ -203,13 +207,21 @@ try {
   await siteDialog.getByLabel("Website domain").fill("https://sample.example/path");
   await siteDialog.getByRole("button", { name: "Add Website" }).click();
   await page.getByText("sample.example", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Applications" }).click();
 
   // Auto-merge panel detects YouTube + youtube.com and allows clean merging.
   await page.getByText(/1 similar app\/website match found/).waitFor();
   await page.getByRole("button", { name: /^Auto-merge/ }).click();
   await page.getByText("Auto-merged YouTube.").waitFor();
-  await page.getByRole("button", { name: "Delete YouTube" }).click();
+  // Auto-merged group row is plain (name + Includes); delete lives in detail.
+  const youtubeRow = page.locator(".boundary-group-row", { hasText: "YouTube" });
+  assert.equal(await youtubeRow.locator(".member-chip").count(), 0, "Group row shows no member chips");
+  assert.match(await youtubeRow.innerText(), /Includes \d+/, "Group row subtitle shows member count");
+  await page.getByRole("button", { name: "Open YouTube details" }).click();
+  const youtubeDetail = page.getByRole("dialog", { name: "Group details" });
+  await youtubeDetail.waitFor();
+  assert.equal(await youtubeDetail.locator(".group-detail-member").count(), 2, "Group detail lists both merged members");
+  assert.match(await youtubeDetail.innerText(), /Website/, "Group detail labels the website member");
+  await youtubeDetail.getByRole("button", { name: "Delete YouTube" }).click();
   await page.getByText("Deleted YouTube.").waitFor();
 
   // Group create/edit forms. Only the in-memory Convex fixture is updated.
@@ -220,7 +232,9 @@ try {
   for (let i = 0; i < Math.min(2, await candidate.count()); i++) await candidate.nth(i).click();
   await createGroup.getByRole("button", { name: "Create group", exact: true }).click();
   await page.getByText("Created Fixture group.").waitFor();
-  await page.getByRole("button", { name: "Edit", exact: true }).first().click();
+  await page.getByRole("button", { name: "Open Fixture group details" }).click();
+  const fixtureDetail = page.getByRole("dialog", { name: "Group details" });
+  await fixtureDetail.getByRole("button", { name: "Edit", exact: true }).click();
   const editGroup = page.getByRole("dialog", { name: "Edit group" });
   await editGroup.getByLabel("Name").fill("Fixture group edited");
   await editGroup.getByRole("button", { name: "Cancel" }).click();
@@ -228,6 +242,10 @@ try {
 
   // Merged-group shared toggles. Study group starts unblocked with a 60m limit
   // on (Code Editor app + docs.google.com site, both currently allowed).
+  const studyRow = page.locator(".boundary-group-row", { hasText: "Study group" });
+  assert.match(await studyRow.innerText(), /Includes 2/, "Study group row subtitle is just the member count");
+  assert.equal(await page.locator(".boundary-group-list .member-chip").count(), 0, "Group rows show no member chips");
+  assert.equal(await studyRow.getByRole("switch").count(), 1, "Group row has exactly one switch (Block)");
   const studyBlock = page.getByRole("switch", { name: "Block all in Study group" });
   await studyBlock.waitFor();
   assert.equal(await studyBlock.getAttribute("aria-checked"), "false", "Study group Block switch starts off");
@@ -244,8 +262,17 @@ try {
   assert.ok(await page.evaluate(() => window.__calls.some(x => x.kind === "mutation" && x.ref.includes("saveBlockedApps") && (x.args?.apps || []).some(a => a.packageName === "com.code.editor" && a.isBlocked === false))), "Group Block switch unblocks member apps via saveBlockedApps");
   assert.ok(await page.evaluate(() => window.__calls.some(x => x.kind === "mutation" && x.ref.includes("setBlockedWebsite") && x.args?.domain === "docs.google.com" && x.args?.isBlocked === false)), "Group Block switch unblocks member websites via setBlockedWebsite");
 
-  // Limit switch persists limitEnabled immediately via saveGroups, minutes kept.
-  const studyLimit = page.getByRole("switch", { name: "Daily limit for Study group" });
+  // Limit switch lives in the group detail dialog and persists limitEnabled
+  // immediately via saveGroups, minutes kept.
+  await page.getByRole("button", { name: "Open Study group details" }).click();
+  const studyDetail = page.getByRole("dialog", { name: "Group details" });
+  await studyDetail.waitFor();
+  const studyDetailText = await studyDetail.innerText();
+  assert.match(studyDetailText, /Code Editor/, "Group detail lists the app member");
+  assert.match(studyDetailText, /Google Docs/, "Group detail lists the website member");
+  assert.match(studyDetailText, /Allowed/, "Group detail shows member blocked state");
+  assert.match(studyDetailText, /60m\/day/, "Group detail shows the limit minutes");
+  const studyLimit = studyDetail.getByRole("switch", { name: "Daily limit for Study group" });
   assert.equal(await studyLimit.getAttribute("aria-checked"), "true", "Study group Limit switch starts on");
   await studyLimit.click();
   await page.getByText(/Daily limit paused for "Study group"\./).waitFor();
@@ -256,6 +283,9 @@ try {
   await page.waitForFunction(() => document.querySelector('[aria-label="Daily limit for Study group"]')?.getAttribute("aria-checked") === "true");
   assert.ok(await page.evaluate(() => window.__calls.some(x => x.kind === "mutation" && x.ref.includes("saveGroups") && (x.args?.groups || []).some(g => g.groupId === "study" && g.limitEnabled === true && g.dailyLimitMinutes === 60))), "Limit switch resumes limit via saveGroups");
 
+  await studyDetail.getByRole("button", { name: "Close", exact: true }).click();
+  assert.equal(await studyDetail.count(), 0, "Group detail dialog closes");
+
   // Member delegation: the Code Editor row switch belongs to Study group, so
   // one click blocks the whole group (its switch reaching all-blocked proves
   // docs.google.com flipped too, not just the clicked member).
@@ -265,6 +295,18 @@ try {
   await studyBlock.click();
   await page.getByText(/Allowed merged group "Study group"\./).waitFor();
   await page.waitForFunction(() => document.querySelector('[aria-label="Block all in Study group"]')?.getAttribute("aria-checked") === "false");
+
+  // Narrow viewport: segmented control switches between single columns.
+  await page.setViewportSize({ width: 390, height: 720 });
+  await page.getByRole("button", { name: /Groups/ }).click();
+  assert.ok(await page.locator('.boundary-column[data-kind="groups"]').isVisible(), "Narrow Boundaries shows Groups column when Groups tab is active");
+  assert.equal(await page.locator('.boundary-column[data-kind="apps"]').isVisible(), false, "Narrow Boundaries hides Applications column on Groups tab");
+  assert.equal(await page.locator('.boundary-column[data-kind="sites"]').isVisible(), false, "Narrow Boundaries hides Websites column on Groups tab");
+  await page.screenshot({ path: path.join(out, "desktop-ui-boundaries-groups-390.png"), fullPage: true, animations: "disabled" });
+  await page.getByRole("button", { name: /Websites/ }).click();
+  assert.ok(await page.locator('.boundary-column[data-kind="sites"]').isVisible(), "Narrow Boundaries shows Websites column when Websites tab is active");
+  assert.equal(await page.locator('.boundary-column[data-kind="groups"]').isVisible(), false, "Narrow Boundaries hides Groups column on Websites tab");
+  await page.setViewportSize({ width: 1280, height: 900 });
 
   // Permalock confirmation cancellation avoids even fixture persistence.
   await page.getByRole("button", { name: "Permalock", exact: true }).click();
@@ -490,8 +532,8 @@ try {
   const short = await openPage();
   await short.page.locator(".app-frame").waitFor();
   await short.page.getByRole("button", { name: "Boundaries", exact: true }).click();
-  await short.page.getByRole("button", { name: "Websites" }).click();
   await short.page.setViewportSize({ width: 600, height: 480 });
+  await short.page.getByRole("button", { name: /Websites/ }).click();
   await short.page.getByRole("button", { name: "Add Website" }).click();
   const shortDialog = short.page.getByRole("dialog", { name: "Add website" });
   for (const height of [720, 480]) {
@@ -501,7 +543,7 @@ try {
     await short.page.screenshot({ path: path.join(out, `desktop-ui-add-site-${height}.png`), fullPage: true });
   }
   await shortDialog.getByRole("button", { name: "Cancel" }).click();
-  await short.page.getByRole("button", { name: "Applications" }).click();
+  await short.page.getByRole("button", { name: /Groups/ }).click();
   await short.page.getByRole("button", { name: /New group/ }).click();
   const groupDialog = short.page.getByRole("dialog", { name: "Create group" });
   for (const height of [720, 480]) {
@@ -525,7 +567,7 @@ try {
   const report = {
     fixtureData: true,
     routes: ["five main tabs", "auth loading/signed-out", "configuration error", "ErrorBoundary", "Nuke confirm/active/check-in", "blocker boundary/limit/permanent/Frog", "browser repair supported/unsupported"],
-    interactions: ["timer start/pause", "manual work log", "app/site switch", "add website", "create/edit group", "merged-group Block/Limit switches and member delegation", "Permalock confirmation cancel", "Settings category navigation", "Account back to Settings", "Boundaries Lock control", "Strict until-time form", "Nuke confirmation cancel", "check-in send", "browser repair extension action"],
+    interactions: ["timer start/pause", "manual work log", "app/site switch", "add website", "create/edit group", "merged-group row/detail Block/Limit switches and member delegation", "Boundaries wide columns and narrow segmented tabs", "Permalock confirmation cancel", "Settings category navigation", "Account back to Settings", "Boundaries Lock control", "Strict until-time form", "Nuke confirmation cancel", "check-in send", "browser repair extension action"],
     widths, overflowChecks, shortDialogHeights: [720, 480], screenshots: true, runtimeErrors: errors,
   };
   await writeFile(path.join(out, "desktop-ui-results.json"), JSON.stringify(report, null, 2));
