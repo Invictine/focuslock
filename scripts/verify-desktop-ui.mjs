@@ -129,7 +129,24 @@ async function openPage(state = {}, hash = "") {
     };
     window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
   }, { fixture, state });
-  await context.route("**/*", route => route.fulfill({ contentType: "text/html", body: html }));
+  // Serve the real bundled pack icons so Boundaries screenshots show the
+  // actual SVG/PNG artwork (fulfilling them with HTML made every pack <img>
+  // fail decode, hiding it and leaving only the letter fallback).
+  await context.route("**/*", async route => {
+    const pathname = new URL(route.request().url()).pathname;
+    const pack = pathname.match(/^\/target-icons\/([\w.-]+)$/);
+    if (pack) {
+      try {
+        const body = await readFile(path.join(root, "desktop/public/target-icons", pack[1]));
+        const type = pack[1].endsWith(".png") ? "image/png"
+          : /\.(jpe?g)$/.test(pack[1]) ? "image/jpeg"
+          : pack[1].endsWith(".webp") ? "image/webp"
+          : "image/svg+xml";
+        return route.fulfill({ contentType: type, body });
+      } catch { /* fall through to the HTML fixture */ }
+    }
+    return route.fulfill({ contentType: "text/html", body: html });
+  });
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
   page.on("pageerror", e => { if (!state.crash) errors.push(`${hash || "app"}: ${e.message}`); });
@@ -167,6 +184,16 @@ try {
         assert.ok(rects.every(r => Math.abs(r.top - rects[0].top) < 1), `Mobile navigation stays in one row at ${viewport.width}px`);
         assert.ok(rects.every(r => r.left >= rail.x && r.right <= rail.x + rail.width && r.top >= rail.y && r.bottom <= rail.y + rail.height), `Navigation buttons fit inside rail at ${viewport.width}px`);
         assert.equal(await page.locator(".rail-avatar").evaluate(node => getComputedStyle(node).display), "none", "Rail avatar is hidden in compact navigation");
+      }
+      if (tab === "Boundaries") {
+        // Let pack icons finish loading (and their letter fallbacks hide)
+        // so the screenshot shows the settled icon boxes, not mid-load.
+        await page.waitForFunction(() => {
+          const imgs = [...document.querySelectorAll("img.target-icon-img")];
+          const letter = document.querySelector('.boundary-column[data-kind="sites"] .target-icon-letter');
+          return imgs.length > 0 && imgs.every(img => img.complete)
+            && letter && getComputedStyle(letter).opacity === "0";
+        }).catch(() => {});
       }
       await page.screenshot({ path: path.join(out, `desktop-ui-${tab.toLowerCase()}-${viewport.name}.png`), fullPage: true, animations: "disabled" });
     }
@@ -207,6 +234,54 @@ try {
   assert.equal(await codeEditorRow.locator("img.target-icon-img").count(), 0, "Pack-miss app row keeps the letter fallback (no img)");
   const studyGroupIcon = page.locator('.boundary-column[data-kind="groups"] .boundary-row', { hasText: "Study group" }).locator("img.target-icon-img");
   assert.equal(await studyGroupIcon.getAttribute("src"), "/target-icons/googledocs.svg", "Group row falls back to first pack-hit member icon when the group name misses");
+  // Pack artwork fits its fixed icon box and hides the letter behind it.
+  // ViewBox-only SVGs have a large intrinsic size; the <img> must stay
+  // absolutely inset within the relative, overflow:hidden box (its
+  // bounding box inside the box's), and the letter fallback must reach
+  // opacity 0 once the image loads — transparent SVG glyphs would
+  // otherwise let the letter peek through/beside the icon.
+  await page.waitForFunction(() => {
+    const imgs = [...document.querySelectorAll("img.target-icon-img")];
+    return imgs.length > 0 && imgs.every(img => img.complete);
+  });
+  for (const [scope, label] of [
+    ['.boundary-column[data-kind="sites"] .boundary-row', "youtube.com"],
+    ['.boundary-column[data-kind="apps"] .boundary-row', "Spotify"],
+    ['.boundary-column[data-kind="groups"] .boundary-row', "Study group"],
+  ]) {
+    const row = page.locator(scope, { hasText: label });
+    await row.scrollIntoViewIfNeeded();
+    const iconBox = row.locator(".target-icon");
+    const img = iconBox.locator("img.target-icon-img");
+    const boxRect = await iconBox.boundingBox();
+    const imgRect = await img.boundingBox();
+    assert.ok(boxRect && imgRect, `${label} icon box and pack img have bounding boxes`);
+    assert.ok(imgRect.x >= boxRect.x - 1 && imgRect.y >= boxRect.y - 1
+      && imgRect.x + imgRect.width <= boxRect.x + boxRect.width + 1
+      && imgRect.y + imgRect.height <= boxRect.y + boxRect.height + 1,
+      `${label} pack icon fits inside its icon box (${JSON.stringify(imgRect)} within ${JSON.stringify(boxRect)})`);
+    assert.ok(imgRect.width <= boxRect.width + 1 && imgRect.height <= boxRect.height + 1,
+      `${label} pack icon is no larger than its icon box`);
+    const boxStyle = await iconBox.evaluate(node => {
+      const cs = getComputedStyle(node);
+      return { position: cs.position, overflow: cs.overflow, width: cs.width, height: cs.height };
+    });
+    assert.equal(boxStyle.position, "relative", `${label} icon box is position:relative`);
+    assert.equal(boxStyle.overflow, "hidden", `${label} icon box clips overflow`);
+    assert.equal(boxStyle.width, "30px", `${label} icon box is 30px wide`);
+    assert.equal(boxStyle.height, "30px", `${label} icon box is 30px tall`);
+    const imgStyle = await img.evaluate(node => {
+      const cs = getComputedStyle(node);
+      return { position: cs.position, objectFit: cs.objectFit };
+    });
+    assert.equal(imgStyle.position, "absolute", `${label} pack img is absolutely positioned in its box`);
+    assert.equal(imgStyle.objectFit, "contain", `${label} pack img uses object-fit:contain`);
+    assert.equal(await img.evaluate(node => node.naturalWidth > 0), true, `${label} pack img loaded real artwork`);
+    assert.equal(await iconBox.locator(".target-icon-letter").evaluate(node => getComputedStyle(node).opacity), "0",
+      `${label} letter fallback is hidden behind the loaded pack icon`);
+  }
+  assert.equal(await codeEditorRow.locator(".target-icon-letter").evaluate(node => getComputedStyle(node).opacity), "1",
+    "Pack-miss app row keeps its letter fallback visible");
   assert.ok(await page.locator('.boundary-column[data-kind="apps"] .boundary-row .target-icon').count() >= 1, "App rows render a target icon (letter fallback for fixture apps)");
   assert.ok(await page.locator('.boundary-column[data-kind="groups"] .boundary-row .target-icon').count() >= 1, "Group rows render a target icon (letter fallback)");
   assert.match(await page.locator('.boundary-column[data-kind="apps"] .boundary-row-usage').first().innerText(), /\S+/, "App row shows right-side usage");

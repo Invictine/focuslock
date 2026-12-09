@@ -1099,12 +1099,48 @@ button {
   overflow: hidden;
 }
 
+/* TargetIcon box (letter behind a real <img>): a fixed-size block box, not
+   grid. Absolutely-positioned children of a grid container take their
+   static position from place-items alignment in some engines, and
+   viewBox-only pack SVGs carry a large intrinsic replaced size
+   (150x150/300x150) — combined that can spill the artwork past the box.
+   A block, position:relative, overflow:hidden box plus an absolutely
+   positioned, fully inset <img> constrains every icon source (pack
+   SVG/PNG, Google favicon, exe BMP) to the box regardless of intrinsic
+   size. The standalone .target-icon above (usage rows, inline <Icon>)
+   keeps its grid centering. */
+.letter-icon.target-icon {
+  display: block;
+  width: 30px;
+  height: 30px;
+  flex: none;
+}
+
+.target-icon-letter {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+/* Hidden by TargetIcon once its <img> has loaded (see App.tsx loadedKey):
+   pack SVG artwork is transparent outside the glyph, so the letter must
+   not show through or beside a successfully loaded icon. */
+.target-icon-letter.is-hidden {
+  opacity: 0;
+}
+
 .target-icon-img {
   position: absolute;
   inset: 0;
+  display: block;
   width: 100%;
   height: 100%;
+  max-width: 100%;
+  max-height: 100%;
   object-fit: contain;
+  object-position: center;
   /* Padding (not edge-to-edge) keeps raster favicons/exe BMPs from being
      edge-blurred; SVGs stay crisp at any size. No pixelated rendering. */
   padding: 2px;

@@ -4214,8 +4214,10 @@ function loadDismissedAutoMerges(storageKey: string): Set<string> {
 // service at sz=128, (3) Windows apps fall back to the native `get_app_icon`
 // command (resolved by executable basename; Android-synced package names
 // simply miss), (4) the letter. All render inside the existing .letter-icon
-// box so row layout never shifts; a failed <img> hides itself (is-failed)
-// and leaves the letter.
+// box so row layout never shifts; the letter sits behind the <img> and hides
+// once it loads (transparent SVG artwork would otherwise let it peek
+// through), and a failed <img> hides itself (is-failed) and leaves the
+// letter visible.
 const appIconCache = new Map<string, string | null>();
 const appIconInFlight = new Map<string, Promise<string | null>>();
 
@@ -4311,6 +4313,7 @@ function TargetIcon({
   // apps never pay an invoke round-trip.
   const appIconUrl = useAppIcon(kind === "app" && !packFile ? iconKey : null);
   const [failedKey, setFailedKey] = useState<string | null>(null);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const domain = kind === "website" ? normalizeSiteKey(iconKey) : "";
   const packSrc = packFile ? packIconUrlFor(packFile) : null;
   const src =
@@ -4320,17 +4323,29 @@ function TargetIcon({
         ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128`
         : null
       : appIconUrl);
-  const failed = src !== null && failedKey === `${kind}:${src}`;
+  const srcKey = src !== null ? `${kind}:${src}` : null;
+  const failed = src !== null && failedKey === srcKey;
+  // The letter sits behind the <img> only until the image actually loads:
+  // pack SVGs are transparent outside the glyph, so a still-visible letter
+  // would peek through/beside the artwork. Keyed by src like `failed`, so a
+  // new source (e.g. the exe icon arriving after the pack miss) re-shows the
+  // letter until that source loads too.
+  const loaded = src !== null && !failed && loadedKey === srcKey;
   return (
     <span className="letter-icon target-icon" aria-hidden="true">
-      {(label || iconKey || "?").charAt(0).toUpperCase()}
+      <span className={`target-icon-letter${loaded ? " is-hidden" : ""}`}>
+        {(label || iconKey || "?").charAt(0).toUpperCase()}
+      </span>
       {src && (
         <img
           className={`target-icon-img${failed ? " is-failed" : ""}`}
           src={src}
           alt=""
+          width={30}
+          height={30}
           draggable={false}
-          onError={() => setFailedKey(`${kind}:${src}`)}
+          onLoad={() => setLoadedKey(srcKey)}
+          onError={() => setFailedKey(srcKey)}
         />
       )}
     </span>
