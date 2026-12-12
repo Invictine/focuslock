@@ -3,6 +3,16 @@
 Windows companion that auto-syncs with the Android app. Same Clerk account = same
 credit balance, block lists, work history.
 
+## Focus sessions on Windows
+
+After signing in, choose a goal, session length and optional website blocks. The last step shows the plan before saving it. Website blocks remain in Boundaries until removed. Replay the introduction from **Settings → Windows setup**.
+
+On **Focus → Session**, select a preset or set 1–180 minutes. Use **Ctrl+Enter** to start, pause or resume. The expand button opens quiet view and **Esc** returns to the workspace. The taskbar shows progress and the tray tooltip shows the timer without exposing the task title. A full restart restores unfinished work paused. Session drafts and the **For later** scratchpad stay on this PC, separated by signed-in account. Completed work syncs with a stable record ID. Optional 5- and 15-minute breaks neither grant credit nor change blocking.
+
+FocusLock owns the timer, work records, tracking and Eat the Frog check-off. The local picker and check-off remain available when the launcher cannot open. The time target and explicit task completion are both required. These controls belong to the FocusLock host. Standalone Void has no FocusLock account, work ledger or Frog policy, and the shared launcher is unchanged.
+
+Run `node scripts/verify-desktop-ui.mjs` at the repository root for the fixture walkthrough. For a separate signed-out WebView2 smoke test, build the desktop frontend, then use a unique Tauri identifier under `com.focuslock.sessionqa.*` in a debug build only. That build avoids registering the browser host and emergency hotkey over the installed copy. Do not use it to validate those two integrations.
+
 ## Windows background protection
 
 Closing the main window keeps FocusLock running in the system tray, with tracking, sync, and enforcement active. Reopen it from the tray or its normal shortcut. **Quit when protection is off** refuses to quit while native boundaries, permanent blocks, or the enabled browser checker are enforcing. Clear the applicable rules in FocusLock before quitting. Strict Mode continues to freeze boundary edits only.

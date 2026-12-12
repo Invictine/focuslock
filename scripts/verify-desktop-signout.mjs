@@ -23,14 +23,15 @@ const authStub = `export function useFocusAuth(){return {user:{id:'user-signout-
 const durableStub = `export const accountClient=()=>({mutation:async()=>({}),query:async()=>({})});export async function flushMutations(){return new Map()};export function useDurableMutation(ref){return async(args)=>{window.__calls.push({kind:'mutation',ref:String(ref),args});return {applied:true}}};export function useMutationReplay(){}`;
 const convexStub = `import {useSyncExternalStore} from 'react';const sub=fn=>{window.addEventListener('fixture-change',fn);return()=>window.removeEventListener('fixture-change',fn)};const snap=()=>window.__fixtureVersion;export const Authenticated=({children})=>children;export const Unauthenticated=()=>null;export const AuthLoading=()=>null;export function useQuery(ref){useSyncExternalStore(sub,snap,snap);const k=String(ref);if(k.includes('getDashboard')||k.includes('getConfiguration'))return window.__fixture.configMissing?undefined:window.__fixture;if(k.includes('getState'))return {state:window.__fixture.state};if(k.includes('getHistory'))return {records:[],sessions:[]};if(k.includes('getUsageSummary'))return {totalTrackedSeconds:0,devices:[],targets:[]};if(k.includes('listDevices'))return [];if(k.includes('listGroups'))return window.__fixture.groupsMissing?undefined:[];if(k.includes('getNuke'))return {isActive:Boolean(window.__fixture.nukeActive)};return undefined}export function useMutation(){return async()=>({applied:true})}export function useAction(){return async()=>({})}`;
 const clerkStub = `export function SignIn(){return null}`;
-const apiStub = `export const api={focus:{getDashboard:'focus.getDashboard',getConfiguration:'focus.getConfiguration',getState:'focus.getState',getHistory:'focus.getHistory',getAccount:'focus.getAccount',savePrefs:'focus.savePrefs',recordWork:'focus.recordWork',saveBlockedApps:'focus.saveBlockedApps',saveBlockedWebsites:'focus.saveBlockedWebsites'},devices:{heartbeat:'devices.heartbeat',listDevices:'devices.listDevices'},usage:{recordUsageBatch:'usage.recordUsageBatch',getUsageSummary:'usage.getUsageSummary',listKnownTargets:'usage.listKnownTargets'},groups:{listGroups:'groups.listGroups',saveGroups:'groups.saveGroups'},strictApproval:{getGuardian:'strictApproval.getGuardian',getApprovalState:'strictApproval.getApprovalState',configureGuardian:'strictApproval.configureGuardian',requestApprovalEmail:'strictApproval.requestApprovalEmail'},nuke:{getNuke:'nuke.getNuke',activate:'nuke.activate',completeMeditation:'nuke.completeMeditation',checkin:'nuke.checkin'}};`;
-const tauriStub = `export async function invoke(command,args){window.__calls.push({kind:'invoke',command,args});if(command==='get_tracking_snapshot')return {device:{id:'signout-test',name:'Test PC',platform:'windows',createdAtMs:Date.now()},usage:[],running:true,blockedTargets:{appIds:[],domains:[]},config:{sampleIntervalMs:5000,idleThresholdSeconds:120,captureBrowserDomains:true}};if(command==='get_tracker_status')return {running:true,enforcementActive:false};if(command==='get_device_identity')return {id:'signout-test',name:'Test PC',platform:'windows',createdAtMs:Date.now()};if(command==='get_permanent_targets')return window.__fixture.permanentLocal||[];if(command==='sync_account_protection'){if(window.__persistMode==='reject')throw new Error('fixture persistence rejected');if(window.__persistMode==='pending')return new Promise(resolve=>{window.__resolveProtection=resolve});return {applied:true}}return undefined}`;
+const apiStub = `export const api={ticktick:{getConnection:'ticktick.getConnection',saveConnection:'ticktick.saveConnection'},focus:{getDashboard:'focus.getDashboard',getConfiguration:'focus.getConfiguration',getState:'focus.getState',getHistory:'focus.getHistory',getAccount:'focus.getAccount',savePrefs:'focus.savePrefs',recordWork:'focus.recordWork',saveBlockedApps:'focus.saveBlockedApps',saveBlockedWebsites:'focus.saveBlockedWebsites'},devices:{heartbeat:'devices.heartbeat',listDevices:'devices.listDevices'},usage:{recordUsageBatch:'usage.recordUsageBatch',getUsageSummary:'usage.getUsageSummary',listKnownTargets:'usage.listKnownTargets'},groups:{listGroups:'groups.listGroups',saveGroups:'groups.saveGroups'},strictApproval:{getGuardian:'strictApproval.getGuardian',getApprovalState:'strictApproval.getApprovalState',configureGuardian:'strictApproval.configureGuardian',requestApprovalEmail:'strictApproval.requestApprovalEmail'},nuke:{getNuke:'nuke.getNuke',activate:'nuke.activate',completeMeditation:'nuke.completeMeditation',checkin:'nuke.checkin'}};`;
+const tauriStub = `export async function invoke(command,args){window.__calls.push({kind:'invoke',command,args});if(command==='get_frog_policy')return {enabled:false,setupComplete:false,appIds:[],domains:[]};if(command==='get_tracking_snapshot')return {device:{id:'signout-test',name:'Test PC',platform:'windows',createdAtMs:Date.now()},usage:[],running:true,blockedTargets:{appIds:[],domains:[]},config:{sampleIntervalMs:5000,idleThresholdSeconds:120,captureBrowserDomains:true}};if(command==='get_tracker_status')return {running:true,enforcementActive:false};if(command==='get_device_identity')return {id:'signout-test',name:'Test PC',platform:'windows',createdAtMs:Date.now()};if(command==='get_permanent_targets')return window.__fixture.permanentLocal||[];if(command==='sync_account_protection'){if(window.__persistMode==='reject')throw new Error('fixture persistence rejected');if(window.__persistMode==='pending')return new Promise(resolve=>{window.__resolveProtection=resolve});return {applied:true}}return undefined}`;
 const entry = path.join(out, "desktop-signout-entry.tsx");
 await writeFile(
   entry,
   `import React from 'react';import{createRoot}from'react-dom/client';import App from ${JSON.stringify(path.join(root, "desktop/src/App.tsx"))};createRoot(document.getElementById('root')).render(<App/>);`,
 );
 const result = await build({
+  define: { "import.meta.env.VITE_TICKTICK_CLIENT_ID": '""', "import.meta.env.VITE_TICKTICK_CLIENT_SECRET": '""' },
   absWorkingDir: path.join(root, "desktop"),
   nodePaths: [path.join(root, "desktop/node_modules")],
   entryPoints: [entry],
@@ -102,12 +103,13 @@ try {
     viewport: { width: 1280, height: 900 },
   });
   await context.addInitScript((f) => {
+    localStorage.setItem("focuslock.welcome.v1.user-signout-fixture", "done");
     window.__fixture = f;
     window.__fixtureVersion = 0;
     window.__calls = [];
     window.__signOuts = 0;
     window.__persistMode = "ok";
-    window.__TAURI_INTERNALS__ = {};
+    window.__TAURI_INTERNALS__ = {transformCallback: () => 1, invoke: async () => 1};
   }, base);
   await context.route("**/*", (r) =>
     r.fulfill({ contentType: "text/html", body: html }),
@@ -134,11 +136,11 @@ try {
     assert.equal(await button.isDisabled(), true, JSON.stringify(patch));
     checks.push("disabled:" + Object.keys(patch).join(","));
   };
-  await expectDisabled({ apps: [{ category: "Windows", isBlocked: true }] });
-  await expectDisabled({ apps: [], sites: [{ isBlocked: true }] });
+  await expectDisabled({ apps: [{ category: "Windows", isBlocked: true, packageName: "game.exe" }] });
+  await expectDisabled({ apps: [], sites: [{ isBlocked: true, domain: "test.invalid" }] });
   await expectDisabled({
     sites: [],
-    limits: [{ targetKind: "app", dailyLimitMinutes: 30 }],
+    limits: [{ targetKind: "app", targetKey: "game.exe", dailyLimitMinutes: 30 }],
   });
   await expectDisabled({
     limits: [],
@@ -166,7 +168,7 @@ try {
     prefs: {},
     permanentBlocks: [],
   });
-  await expectDisabled({ permanentBlocks: [{ targetKind: "website" }] });
+  await expectDisabled({ permanentBlocks: [{ targetKind: "website", targetKey: "test.invalid" }] });
   await set({
     permanentBlocks: [],
     sites: [{ isBlocked: true, domain: "example.invalid" }],
@@ -223,7 +225,7 @@ try {
   await page.evaluate(() => {
     window.__persistMode = "pending";
   });
-  await set({ apps: [{ category: "Windows", isBlocked: true }] });
+  await set({ apps: [{ category: "Windows", isBlocked: true, packageName: "game.exe" }] });
   await set({
     apps: [],
     sites: [],
@@ -275,12 +277,13 @@ try {
   const localContext = await browser.newContext();
   await localContext.addInitScript(
     (fixture) => {
+      localStorage.setItem("focuslock.welcome.v1.user-signout-fixture", "done");
       window.__fixture = fixture;
       window.__fixtureVersion = 0;
       window.__calls = [];
       window.__signOuts = 0;
       window.__persistMode = "ok";
-      window.__TAURI_INTERNALS__ = {};
+      window.__TAURI_INTERNALS__ = {transformCallback: () => 1, invoke: async () => 1};
     },
     { ...base, permanentLocal: ["steam.exe"] },
   );

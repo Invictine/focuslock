@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::{Read, Write},
-    net::TcpListener,
+    net::{TcpListener, TcpStream},
     path::PathBuf,
     sync::Mutex,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -69,11 +69,14 @@ struct UserInfo {
 pub struct BrowserAuthRuntime {
     path: PathBuf,
     session: Mutex<Option<StoredSession>>,
-    flow_running: Mutex<bool>,
+    flow_running: Mutex<FlowState>,
     // Serializes refresh_token grants: Clerk refresh tokens are single-use and
     // rotating — concurrent exchanges would revoke the whole token family.
     refresh_lock: Mutex<()>,
 }
+
+#[derive(Default)]
+struct FlowState { starting: bool, authorize_url: Option<String> }
 
 impl BrowserAuthRuntime {
     pub fn is_signed_in(&self) -> bool {
@@ -88,7 +91,7 @@ impl BrowserAuthRuntime {
         Self {
             path,
             session: Mutex::new(session),
-            flow_running: Mutex::new(false),
+            flow_running: Mutex::new(FlowState::default()),
             refresh_lock: Mutex::new(()),
         }
     }
@@ -346,10 +349,13 @@ pub fn sync_account_protection(
 pub fn start_browser_sign_in(app: AppHandle, runtime: State<'_, BrowserAuthRuntime>) -> Result<(), String> {
     {
         let mut running = runtime.flow_running.lock().map_err(|_| "Auth flow lock failed".to_string())?;
-        if *running { return Ok(()) }
-        *running = true;
+        if let Some(authorize_url) = running.authorize_url.as_deref() {
+            return open::that(authorize_url).map_err(|error| format!("Could not reopen your browser: {error}"));
+        }
+        if running.starting { return Ok(()) }
+        running.starting = true;
     }
-    let setup = (|| -> Result<(TcpListener, String, String, String), String> {
+    let setup = (|| -> Result<(TcpListener, String, String, String, String), String> {
         let listener = TcpListener::bind("127.0.0.1:0").map_err(|error| format!("Could not start the sign-in callback: {error}"))?;
         listener.set_nonblocking(true).map_err(|error| error.to_string())?;
         let port = listener.local_addr().map_err(|error| error.to_string())?.port();
@@ -369,15 +375,16 @@ pub fn start_browser_sign_in(app: AppHandle, runtime: State<'_, BrowserAuthRunti
         if let Err(error) = open::that(authorize.as_str()) {
             return Err(format!("Could not open your browser: {error}"));
         }
-        Ok((listener, redirect_uri, verifier, state))
+        Ok((listener, redirect_uri, verifier, state, authorize.to_string()))
     })();
-    let (listener, redirect_uri, verifier, state) = match setup {
+    let (listener, redirect_uri, verifier, state, authorize_url) = match setup {
         Ok(setup) => setup,
         Err(error) => {
-            *runtime.flow_running.lock().map_err(|_| "Auth flow lock failed".to_string())? = false;
+            *runtime.flow_running.lock().map_err(|_| "Auth flow lock failed".to_string())? = FlowState::default();
             return Err(error);
         }
     };
+    if let Ok(mut running) = runtime.flow_running.lock() { running.authorize_url = Some(authorize_url); }
     let app_for_thread = app.clone();
     std::thread::spawn(move || {
         let result = wait_for_callback(listener, &redirect_uri, &verifier, &state);
@@ -392,7 +399,7 @@ pub fn start_browser_sign_in(app: AppHandle, runtime: State<'_, BrowserAuthRunti
             )?;
             Ok(session)
         });
-        if let Ok(mut running) = managed.flow_running.lock() { *running = false; }
+        if let Ok(mut running) = managed.flow_running.lock() { *running = FlowState::default(); }
         let payload = result.map(|session| AuthState { signed_in: true, profile: Some(session.profile) });
         let _ = app_for_thread.emit("browser-auth-complete", payload);
     });
@@ -404,15 +411,30 @@ fn wait_for_callback(listener: TcpListener, redirect_uri: &str, verifier: &str, 
     while started.elapsed() < Duration::from_secs(300) {
         match listener.accept() {
             Ok((mut stream, _)) => {
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
                 let mut request = [0_u8; 8192];
-                let read = stream.read(&mut request).map_err(|error| error.to_string())?;
+                let read = match stream.read(&mut request) {
+                    Ok(read) if read > 0 => read,
+                    _ => { let _ = write_callback_reply(&mut stream, false); continue; }
+                };
                 let first_line = String::from_utf8_lossy(&request[..read]).lines().next().unwrap_or_default().to_string();
-                let target = first_line.split_whitespace().nth(1).ok_or("Invalid browser callback")?;
-                let callback = Url::parse(&format!("http://127.0.0.1{target}")).map_err(|error| error.to_string())?;
+                let mut parts = first_line.split_whitespace();
+                if parts.next() != Some("GET") {
+                    let _ = write_callback_reply(&mut stream, false);
+                    continue;
+                }
+                let Some(target) = parts.next() else { let _ = write_callback_reply(&mut stream, false); continue; };
+                let Ok(callback) = Url::parse(&format!("http://127.0.0.1{target}")) else { let _ = write_callback_reply(&mut stream, false); continue; };
+                if callback.path() != "/callback" {
+                    let _ = write_callback_reply(&mut stream, false);
+                    continue;
+                }
                 let query: std::collections::HashMap<_, _> = callback.query_pairs().into_owned().collect();
-                let response = (|| { if query.get("state").map(String::as_str) != Some(expected_state) {
-                    Err("The sign-in callback state did not match".to_string())
-                } else if let Some(error) = query.get("error") {
+                if query.get("state").map(String::as_str) != Some(expected_state) {
+                    let _ = write_callback_reply(&mut stream, false);
+                    continue;
+                }
+                let response = (|| { if let Some(error) = query.get("error") {
                     Err(format!("Sign-in was not completed: {}", query.get("error_description").unwrap_or(error)))
                 } else {
                     let code = query.get("code").ok_or("The browser callback did not include an authorization code")?;
@@ -444,8 +466,7 @@ fn wait_for_callback(listener: TcpListener, redirect_uri: &str, verifier: &str, 
                     ("400 Bad Request", "<h1>FocusLock sign-in failed</h1><p>Return to the desktop app and try again.</p>")
                 };
                 let html = format!("<!doctype html><meta charset=utf-8><title>FocusLock sign-in</title><style>body{{font:16px system-ui;background:#f6f4ef;color:#1e211d;display:grid;place-content:center;min-height:90vh}}h1{{font-size:32px}}</style>{body}");
-                let reply = format!("HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}", html.len());
-                let _ = stream.write_all(reply.as_bytes());
+                let _ = write_callback_response(&mut stream, status, html.as_bytes());
                 return response;
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(100)),
@@ -453,6 +474,18 @@ fn wait_for_callback(listener: TcpListener, redirect_uri: &str, verifier: &str, 
         }
     }
     Err("Browser sign-in timed out".to_string())
+}
+
+fn write_callback_reply(stream: &mut TcpStream, success: bool) -> std::io::Result<()> {
+    let (status, body) = if success { ("200 OK", "<h1>FocusLock is connected</h1>") }
+        else { ("400 Bad Request", "<h1>Invalid FocusLock callback</h1>") };
+    write_callback_response(stream, status, body.as_bytes())
+}
+
+fn write_callback_response(stream: &mut TcpStream, status: &str, body: &[u8]) -> std::io::Result<()> {
+    let reply = format!("HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+    stream.write_all(reply.as_bytes())?;
+    stream.write_all(body)
 }
 
 #[cfg(test)]
@@ -540,6 +573,46 @@ mod live_tests {
         let claims = URL_SAFE_NO_PAD.encode(br#"{"exp":1800000000}"#);
         assert_eq!(decode_jwt_exp(&format!("header.{claims}.signature")), Some(1_800_000_000_000));
         assert_eq!(decode_jwt_exp("invalid"), None);
+    }
+
+    fn callback_url(port: u16, query: &str) -> String {
+        format!("http://127.0.0.1:{port}/callback?{query}")
+    }
+
+    fn issue_request(url: &str, partial: bool) {
+        let parsed = Url::parse(url).unwrap();
+        let mut stream = TcpStream::connect(("127.0.0.1", parsed.port().unwrap())).unwrap();
+        if !partial {
+            write!(stream, "GET {}{} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", parsed.path(), parsed.query().map(|q| format!("?{q}")).unwrap_or_default()).unwrap();
+        } else {
+            stream.write_all(b"not a callback").unwrap();
+        }
+    }
+
+    fn hold_idle_connection(port: u16) -> std::thread::JoinHandle<()> {
+        std::thread::spawn(move || {
+            let _stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            std::thread::sleep(Duration::from_millis(650));
+        })
+    }
+
+    #[test]
+    fn invalid_requests_do_not_consume_error_callback_or_hang_listener() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let redirect_uri = format!("http://127.0.0.1:{port}/callback");
+        let state = "expected-state";
+        let worker = std::thread::spawn(move || wait_for_callback(listener, &redirect_uri, "verifier", state));
+        issue_request(&format!("http://127.0.0.1:{port}/"), false);
+        issue_request(&callback_url(port, "state=none"), true);
+        issue_request(&callback_url(port, "state=wrong&error=access_denied"), false);
+        let idle = hold_idle_connection(port);
+        std::thread::sleep(Duration::from_millis(50));
+        issue_request(&callback_url(port, "state=expected-state&error=access_denied&error_description=cancelled"), false);
+        let result = worker.join().unwrap();
+        idle.join().unwrap();
+        assert_eq!(result.unwrap_err(), "Sign-in was not completed: cancelled");
     }
 
     #[test]

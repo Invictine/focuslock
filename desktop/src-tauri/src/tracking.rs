@@ -1024,12 +1024,23 @@ pub fn sync_frog_lock(app: AppHandle, locked: bool, app_ids: Vec<String>, domain
     let current = store.frog_policy.clone();
     if locked && (!current.enabled || current.emergency_disabled) { return Err("Frog is disabled.".into()); }
     let next = current.clone().synced(locked, app_ids, domains);
-    if next == current { return Ok(current); }
-    store.frog_policy = next;
-    persist_store(&state.store_path, &store)?;
+    if next != current {
+        store.frog_policy = next;
+        if let Err(error) = persist_store(&state.store_path, &store) {
+            store.frog_policy = current;
+            return Err(error);
+        }
+    }
     let policy = store.frog_policy.clone();
     drop(store);
-    if policy.active() { state.start(app); }
+    if policy.active() {
+        // A previous attempt may have persisted the policy but failed to
+        // launch the sampler. Even an unchanged lock must retry in that case.
+        state.start(app);
+        if !state.running.load(Ordering::SeqCst) {
+            return Err("Windows tracking could not start. Retrying Frog protection.".into());
+        }
+    }
     else if let Some(blocker) = app.try_state::<BlockerRuntime>() {
         if blocker.state().reason.as_deref() == Some("frog") { blocker.hide(&app); }
     }

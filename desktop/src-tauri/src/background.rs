@@ -27,6 +27,39 @@ pub fn show_main(app: &AppHandle) {
     }
 }
 
+// The taskbar and tray mirror the single host timer. Never show task names
+// or scratchpad contents in a system surface.
+#[tauri::command]
+pub fn set_session_progress(
+    window: tauri::WebviewWindow,
+    phase: String,
+    on_break: bool,
+    left: u32,
+    total: u32,
+) -> Result<(), String> {
+    use tauri::window::{ProgressBarState, ProgressBarStatus};
+    if window.label() != "main" || total == 0 || total > 180 * 60 || left > total {
+        return Err("Invalid session progress".into());
+    }
+    let kind = if on_break { "Break" } else { "Focus" };
+    let remaining = format!("{:02}:{:02}", left / 60, left % 60);
+    let (status, title) = match phase.as_str() {
+        "ready" => (ProgressBarStatus::None, "FocusLock".to_string()),
+        "running" => (ProgressBarStatus::Normal, format!("{remaining} · {kind} · FocusLock")),
+        "paused" => (ProgressBarStatus::Paused, format!("{remaining} · {kind} paused · FocusLock")),
+        "finished" => (ProgressBarStatus::None, format!("{kind} complete · FocusLock")),
+        _ => return Err("Unknown session phase".into()),
+    };
+    if let Some(tray) = window.app_handle().tray_by_id("focuslock") {
+        tray.set_tooltip(Some(&title)).map_err(|e| e.to_string())?;
+    }
+    window.set_title(&title).map_err(|e| e.to_string())?;
+    window.set_progress_bar(ProgressBarState {
+        status: Some(status),
+        progress: Some(u64::from((total - left) * 100 / total)),
+    }).map_err(|e| e.to_string())
+}
+
 pub fn hide_main(window: &tauri::Window) {
     let _ = window.hide();
     // Shell restores can bypass Tauri's cached visibility. Always hide the

@@ -42,8 +42,14 @@ fn main() {
             app.manage(uninstall_guard::UninstallGuardRuntime::new(
                 data_dir.join("strict-uninstall-v1.json"),
             ));
-            if let Err(error) = browser_bridge::register_host(&data_dir) {
-                eprintln!("Could not register browser extension connection: {error}");
+            // An isolated QA build must not repoint the installed extension's
+            // native messaging host or compete for its emergency shortcut.
+            let isolated_qa = cfg!(debug_assertions)
+                && app.config().identifier.starts_with("com.focuslock.sessionqa.");
+            if !isolated_qa {
+                if let Err(error) = browser_bridge::register_host(&data_dir) {
+                    eprintln!("Could not register browser extension connection: {error}");
+                }
             }
             let runtime = TrackerRuntime::load(data_dir.join("activity-v1.json"))
                 .map_err(Box::<dyn std::error::Error>::from)?;
@@ -59,9 +65,11 @@ fn main() {
             app.manage(browser_warning::BrowserRepairRuntime::default());
             app.manage(void_launcher::VoidSessionState::default());
             app.manage(runtime);
-            if let Err(error) = tracking::register_emergency_hotkey(app.handle().clone()) {
-                eprintln!("Emergency Frog hotkey unavailable: {error}");
-            } else { app.state::<TrackerRuntime>().mark_hotkey_available(); }
+            if !isolated_qa {
+                if let Err(error) = tracking::register_emergency_hotkey(app.handle().clone()) {
+                    eprintln!("Emergency Frog hotkey unavailable: {error}");
+                } else { app.state::<TrackerRuntime>().mark_hotkey_available(); }
+            }
             app.manage(background::BackgroundRuntime::default());
             // The blocker window exists for the whole app lifetime, hidden.
             // If it cannot be created the tracker falls back to minimizing.
@@ -126,6 +134,7 @@ fn main() {
         })
         .manage(ticktick::TickTickOAuthRuntime::default())
         .invoke_handler(tauri::generate_handler![
+            background::set_session_progress,
             ticktick::ticktick_verify_token,
             ticktick::ticktick_start_oauth,
             ticktick::ticktick_poll_oauth,

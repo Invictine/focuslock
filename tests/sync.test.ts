@@ -6,7 +6,7 @@ import { api } from "../convex/_generated/api";
 
 const modules = import.meta.glob("../convex/**/*.ts");
 const site = { domain: "example.com", displayName: "Example", isBlocked: true, category: "Web" };
-const bucket = { date: "2026-09-19", targetKind: "website" as const, targetKey: "example.com",
+const bucket = { date: new Date().toISOString().slice(0, 10), targetKind: "website" as const, targetKey: "example.com",
   targetLabel: "Example", trackedSeconds: 120, blockedSeconds: 20, launchCount: 3, updatedAt: 100 };
 
 describe("account sync durability", () => {

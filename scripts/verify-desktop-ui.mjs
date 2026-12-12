@@ -63,11 +63,11 @@ const fixture = {
 };
 
 const authStub = `import {useSyncExternalStore} from 'react';const subscribe=f=>{window.addEventListener('fixture-change',f);return()=>window.removeEventListener('fixture-change',f)};export function useFocusAuth(){useSyncExternalStore(subscribe,()=>window.__fixtureVersion,()=>window.__fixtureVersion);return {user:window.__fixture.signedIn?{id:'ui-review',name:'UI Review',email:'review@example.test'}:null,loading:Boolean(window.__fixture.loading),error:null,signInInBrowser:async()=>{window.__calls.push({kind:'auth',action:'signInInBrowser'})},signOut:async()=>{window.__calls.push({kind:'auth',action:'signOut'})},getSyncToken:async()=> 'fixture-token'}};export function ClerkWebAuthProvider({children}){return children};export function DesktopBrowserAuthProvider({children}){return children}`;
-const durableStub = `export const accountClient=()=>({mutation:async()=>({}),query:async()=>({revision:1,connection:window.__fixture.ticktick?.connection||null})});export async function flushMutations(){return new Map()};export function useMutationReplay(){};export function useDurableMutation(ref){return async(args)=>{window.__calls.push({kind:'mutation',ref:String(ref),args});if(String(ref).includes('saveGroups'))window.__fixture.groups=args.groups||[];if(String(ref).includes('recordWork')){window.__fixture.dashboard.records=[args,...(window.__fixture.dashboard.records||[])];}if(String(ref).includes('setBlockedWebsite')){window.__fixture.dashboard.sites=window.__fixture.dashboard.sites.filter(x=>x.domain!==args.domain);window.__fixture.dashboard.sites.push({...args,displayName:args.displayName||args.domain,category:'Custom'})}window.__fixtureVersion++;window.dispatchEvent(new Event('fixture-change'));return {applied:true,duplicate:false}}}`;
+const durableStub = `export const accountClient=()=>({mutation:async()=>({}),query:async()=>({revision:1,connection:window.__fixture.ticktick?.connection||null})});export async function flushMutations(){return new Map()};export function useMutationReplay(){};export function useDurableMutation(ref){return async(args)=>{window.__calls.push({kind:'mutation',ref:String(ref),args});if(String(ref).includes('saveGroups'))window.__fixture.groups=args.groups||[];if(String(ref).includes('recordWork')){window.__fixture.dashboard.records=[args,...(window.__fixture.dashboard.records||[])];}if(String(ref).includes('setBlockedWebsite')){if(window.__fixture.rejectedSite===args.domain)return {applied:false};window.__fixture.dashboard.sites=window.__fixture.dashboard.sites.filter(x=>x.domain!==args.domain);window.__fixture.dashboard.sites.push({...args,displayName:args.displayName||args.domain,category:'Custom'})}window.__fixtureVersion++;window.dispatchEvent(new Event('fixture-change'));return {applied:true,duplicate:false}}}`;
 const clerkStub = `import React from 'react';export function SignIn(){return React.createElement('div',{className:'fixture-sign-in'},'Clerk sign-in fixture')};export function ClerkProvider({children}){return children};export function useAuth(){return {isSignedIn:true}}`;
-const convexStub = `import React,{useSyncExternalStore} from 'react';const subscribe=f=>{window.addEventListener('fixture-change',f);return()=>window.removeEventListener('fixture-change',f)};const version=()=>window.__fixtureVersion;export const Authenticated=({children})=>children;export const Unauthenticated=()=>null;export const AuthLoading=()=>null;export function ConvexProvider({children}){return children};export function ConvexProviderWithClerk({children}){return children};export function ConvexReactClient(){return {}};export function useQuery(ref,args){useSyncExternalStore(subscribe,version,version);if(args==='skip')return undefined;const k=String(ref),f=window.__fixture;if(f.crash)throw new Error('Fixture render failure');if(k.includes('getDashboard')||k.includes('getConfiguration'))return {...f.dashboard,groups:f.groups};if(k.includes('getState'))return {state:f.dashboard.state};if(k.includes('getHistory'))return {records:f.dashboard.records,sessions:[]};if(k.includes('getUsageSummary'))return f.usage;if(k.includes('listDevices'))return f.devices;if(k.includes('listGroups'))return f.groups;if(k.includes('getNuke'))return f.nuke;if(k.includes('getConnection'))return f.ticktick||{revision:1,connection:null};if(k.includes('getGuardian'))return null;if(k.includes('getApprovalState'))return null;return undefined};export function useMutation(ref){return async args=>{window.__calls.push({kind:'mutation',ref:String(ref),args});if(String(ref).includes('completeMeditation')){window.__fixture.nuke={...window.__fixture.nuke,meditationCompletedAt:Date.now()};window.__fixtureVersion++;window.dispatchEvent(new Event('fixture-change'))}if(String(ref).includes('saveConnection')){const nextRev=((window.__fixture.ticktick?.revision)||1)+1;window.__fixture.ticktick={revision:nextRev,connection:args?.connection||null};window.__fixtureVersion++;window.dispatchEvent(new Event('fixture-change'));return {applied:true,revision:nextRev}}return {applied:true}}};export function useAction(ref){return async args=>{window.__calls.push({kind:'action',ref:String(ref),args});return {reply:'Fixture check-in response'}}}`;
+const convexStub = `import React,{useSyncExternalStore} from 'react';const subscribe=f=>{window.addEventListener('fixture-change',f);return()=>window.removeEventListener('fixture-change',f)};const version=()=>window.__fixtureVersion;export const Authenticated=({children})=>children;export const Unauthenticated=()=>null;export const AuthLoading=()=>null;export function ConvexProvider({children}){return children};export function ConvexProviderWithClerk({children}){return children};export function ConvexReactClient(){return {}};export function useQuery(ref,args){useSyncExternalStore(subscribe,version,version);if(args==='skip')return undefined;const k=String(ref),f=window.__fixture;if(f.crash)throw new Error('Fixture render failure');if(k.includes('getDashboard')||k.includes('getConfiguration'))return f.waiting?undefined:{...f.dashboard,groups:f.groups};if(k.includes('getState'))return {state:f.dashboard.state};if(k.includes('getHistory'))return {records:f.dashboard.records,sessions:[]};if(k.includes('getUsageSummary'))return f.usage;if(k.includes('listDevices'))return f.devices;if(k.includes('listGroups'))return f.groups;if(k.includes('getNuke'))return f.nuke;if(k.includes('getConnection'))return f.ticktick||{revision:1,connection:null};if(k.includes('getGuardian'))return null;if(k.includes('getApprovalState'))return null;return undefined};export function useMutation(ref){return async args=>{window.__calls.push({kind:'mutation',ref:String(ref),args});if(String(ref).includes('completeMeditation')){window.__fixture.nuke={...window.__fixture.nuke,meditationCompletedAt:Date.now()};window.__fixtureVersion++;window.dispatchEvent(new Event('fixture-change'))}if(String(ref).includes('saveConnection')){const nextRev=((window.__fixture.ticktick?.revision)||1)+1;window.__fixture.ticktick={revision:nextRev,connection:args?.connection||null};window.__fixtureVersion++;window.dispatchEvent(new Event('fixture-change'));return {applied:true,revision:nextRev}}return {applied:true}}};export function useAction(ref){return async args=>{window.__calls.push({kind:'action',ref:String(ref),args});return {reply:'Fixture check-in response'}}}`;
 const apiStub = `export const api={focus:{getDashboard:'focus.getDashboard',getConfiguration:'focus.getConfiguration',getState:'focus.getState',getHistory:'focus.getHistory',getAccount:'focus.getAccount',savePrefs:'focus.savePrefs',recordWork:'focus.recordWork',saveBlockedApps:'focus.saveBlockedApps',saveBlockedWebsites:'focus.saveBlockedWebsites',setBlockedWebsite:'focus.setBlockedWebsite'},devices:{heartbeat:'devices.heartbeat',listDevices:'devices.listDevices'},usage:{recordUsageBatch:'usage.recordUsageBatch',getUsageSummary:'usage.getUsageSummary',listKnownTargets:'usage.listKnownTargets'},ticktick:{getConnection:'ticktick.getConnection',saveConnection:'ticktick.saveConnection'},groups:{listGroups:'groups.listGroups',saveGroups:'groups.saveGroups'},strictApproval:{getGuardian:'strictApproval.getGuardian',getApprovalState:'strictApproval.getApprovalState',configureGuardian:'strictApproval.configureGuardian',requestApprovalEmail:'strictApproval.requestApprovalEmail'},nuke:{getNuke:'nuke.getNuke',activate:'nuke.activate',completeMeditation:'nuke.completeMeditation',checkin:'nuke.checkin'}};`;
-const tauriStub = `export async function invoke(command,args){window.__calls.push({kind:'invoke',command,args});const f=window.__fixture;if(command==='get_tracking_snapshot')return {device:{id:'windows-ui',name:'Review PC',platform:'windows',createdAtMs:Date.now()},current:{capturedAtMs:Date.now(),appId:'com.code.editor',appName:'Code Editor',windowTitle:'UI fixture',deviceId:'windows-ui',deviceName:'Review PC',idle:false,blocked:false},usage:[],running:true,blockedTargets:{appIds:[],domains:[]},config:{sampleIntervalMs:5000,idleThresholdSeconds:120,captureBrowserDomains:true}};if(command==='get_tracker_status')return {running:true,enforcementActive:true};if(command==='get_device_identity')return {id:'windows-ui',name:'Review PC',platform:'windows',createdAtMs:Date.now()};if(command==='get_permanent_targets')return f.permanentTargets||[];if(command==='get_blocker_state')return f.blocker;if(command==='get_browser_repair_state')return f.repair;if(command==='add_permanent_targets')return {added:args?.appIds||[],rejected:[]};if(command==='get_app_icon')return null;if(command==='get_void_launcher_status')return {running:false};if(command==='get_restricted_browsing')return f.restrictedBrowsing||{sites:[],topics:[],model:null};if(command==='set_restricted_browsing'){f.restrictedBrowsing=args?.settings||{sites:[],topics:[],model:null};return f.restrictedBrowsing;}if(command==='check_restricted_browsing')return {ok:true};if(command==='ticktick_verify_token')return {valid:true,userName:'Review User (2 projects)',projectsCount:2};if(command==='ticktick_fetch_sync_data')return {expiredOrUnauthorized:false,error:null,focusAvailable:true,projectsCount:2,completedTodayCount:1,completedToday:[{id:'done-1',title:'Review design tokens',projectId:'p1',projectName:'FocusLock',status:2,priority:3,completedMillis:Date.now()-60000}],openTasks:[{id:'open-1',title:'Ship TickTick Desktop Sync',projectId:'p1',projectName:'FocusLock',status:0,priority:5}],focusSessions:[{recordId:'ticktick_focus_0_fx1',focusType:0,title:'Morning Deep Work',durationMinutes:25,timestamp:Date.now()-120000,projectName:'FocusLock'}],fetchedAtMs:Date.now()};if(command==='ticktick_cancel_oauth')return undefined;return undefined};`;
+const tauriStub = `export async function invoke(command,args){window.__calls.push({kind:'invoke',command,args});const f=window.__fixture;if(command==='get_frog_policy')return f.frogPolicy||{enabled:false,locked:false,emergencyDisabled:false,essentialAppIds:[],essentialDomains:[]};if(command==='get_tracking_snapshot')return {device:{id:'windows-ui',name:'Review PC',platform:'windows',createdAtMs:Date.now()},current:{capturedAtMs:Date.now(),appId:'com.code.editor',appName:'Code Editor',windowTitle:'UI fixture',deviceId:'windows-ui',deviceName:'Review PC',idle:false,blocked:false},usage:[],running:true,blockedTargets:{appIds:[],domains:[]},config:{sampleIntervalMs:5000,idleThresholdSeconds:120,captureBrowserDomains:true}};if(command==='get_tracker_status')return f.trackerStatus||{running:true,enforcementActive:true};if(command==='get_device_identity')return {id:'windows-ui',name:'Review PC',platform:'windows',createdAtMs:Date.now()};if(command==='get_permanent_targets')return f.permanentTargets||[];if(command==='get_blocker_state')return f.blocker;if(command==='get_browser_repair_state')return f.repair;if(command==='add_permanent_targets')return {added:args?.appIds||[],rejected:[]};if(command==='get_app_icon')return null;if(command==='get_void_launcher_status')return {running:false};if(command==='get_restricted_browsing')return f.restrictedBrowsing||{sites:[],topics:[],model:null};if(command==='set_restricted_browsing'){f.restrictedBrowsing=args?.settings||{sites:[],topics:[],model:null};return f.restrictedBrowsing;}if(command==='check_restricted_browsing')return {ok:true};if(command==='ticktick_verify_token')return {valid:true,userName:'Review User (2 projects)',projectsCount:2};if(command==='ticktick_fetch_sync_data')return {expiredOrUnauthorized:false,error:null,focusAvailable:true,projectsCount:2,completedTodayCount:1,completedToday:[{id:'done-1',title:'Review design tokens',projectId:'p1',projectName:'FocusLock',status:2,priority:3,completedMillis:Date.now()-60000}],openTasks:[{id:'open-1',title:'Ship TickTick Desktop Sync',projectId:'p1',projectName:'FocusLock',status:0,priority:5}],focusSessions:[{recordId:'ticktick_focus_0_fx1',focusType:0,title:'Morning Deep Work',durationMinutes:25,timestamp:Date.now()-120000,projectName:'FocusLock'}],fetchedAtMs:Date.now()};if(command==='ticktick_cancel_oauth')return undefined;return undefined};`;
 const windowStub = `export function getCurrentWindow(){return {startDragging:async()=>{window.__calls.push({kind:'window',action:'startDragging'})}}}`;
 
 const entry = path.join(out, "desktop-ui-entry.tsx");
@@ -107,6 +107,14 @@ const errors = [];
 async function openPage(state = {}, hash = "") {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: "dark" });
   await context.addInitScript((data) => {
+    if (!data.state.firstRun) localStorage.setItem("focuslock.welcome.v1.ui-review", "done");
+    if (data.state.frogPolicy?.enabled) {
+      const today = new Date();
+      const cycle = [today.getFullYear(), String(today.getMonth() + 1).padStart(2, '0'), String(today.getDate()).padStart(2, '0')].join('-');
+      for (const [key, value] of Object.entries({ cycle_date: cycle, enabled: 1, setup_complete: 1, armed: 1, wake_hour: 0, required_minutes: 1 })) {
+        localStorage.setItem("focuslock_desktop_frog_" + key, String(value));
+      }
+    }
     window.__fixture = structuredClone(data.fixture);
     Object.assign(window.__fixture, data.state);
     window.__FIXTURE_ENV__ = data.state.environment || { VITE_CONVEX_URL: "https://ui-review.convex.cloud", VITE_CLERK_PUBLISHABLE_KEY: "pk_test_fixture" };
@@ -148,6 +156,7 @@ async function openPage(state = {}, hash = "") {
     return route.fulfill({ contentType: "text/html", body: html });
   });
   const page = await context.newPage();
+  if (state.fakeClock) await page.clock.install();
   page.setDefaultTimeout(5000);
   page.on("pageerror", e => { if (!state.crash) errors.push(`${hash || "app"}: ${e.message}`); });
   await page.goto(`http://focuslock.test/${hash}`);
@@ -164,6 +173,106 @@ async function assertInsideViewport(page, locator, label) {
 }
 
 try {
+  // A fresh Windows account gets real setup. Returning users can replay or skip.
+  {
+    const { page, context } = await openPage({ firstRun: true });
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("heading", { name: "Pick one thing." }).waitFor();
+    await page.setViewportSize({ width: 1000, height: 720 });
+    await page.screenshot({ path: path.join(out, "desktop-ui-welcome.png") });
+    await dialog.getByLabel(/Session goal/).fill("Finish the essay");
+    await dialog.getByRole("button", { name: "50 min" }).click();
+    await dialog.getByRole("button", { name: /Continue/ }).click();
+    await dialog.getByRole("button", { name: /Instagram/ }).click();
+    await dialog.getByRole("button", { name: /Continue/ }).click();
+    await dialog.getByText("Finish the essay").waitFor();
+    assert.equal(await page.evaluate(() => window.__calls.filter(x => x.ref?.includes("setBlockedWebsite")).length), 0, "Setup waits for explicit confirmation");
+    await page.setViewportSize({ width: 390, height: 480 });
+    await assertInsideViewport(page, dialog.getByRole("button", { name: "Start focus" }), "Start setup in short window");
+    await page.screenshot({ path: path.join(out, "desktop-ui-welcome-short.png") });
+    await dialog.getByRole("button", { name: "Start focus" }).click();
+    await page.getByRole("button", { name: "Pause" }).waitFor();
+    assert.ok(await page.evaluate(() => window.__calls.some(x => x.ref?.includes("setBlockedWebsite") && x.args.domain === "instagram.com" && x.args.isBlocked)));
+    await page.getByLabel("For later").fill("Check the bibliography");
+    await page.reload();
+    await page.getByRole("button", { name: "Resume" }).waitFor();
+    assert.equal(await dialog.count(), 0);
+    assert.equal(await page.getByLabel("For later").inputValue(), "Check the bibliography");
+    await page.getByText("Finish the essay").waitFor();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("button", { name: /Windows setup/ }).click();
+    await dialog.getByRole("button", { name: "Skip setup" }).click();
+    assert.equal(await dialog.count(), 0);
+    await context.close();
+  }
+  {
+    const { page, context } = await openPage({ fakeClock: true, trackerStatus: { running: true, enforcementActive: false } });
+    await page.getByRole("button", { name: "No active blocks" }).click();
+    await page.locator(".boundaries-segment").waitFor({ state: "attached" });
+    await page.getByRole("button", { name: "Focus", exact: true }).click();
+    await page.getByLabel("Session goal").fill("Review sources");
+    await page.getByRole("button", { name: "Custom" }).click();
+    await page.getByLabel("Custom minutes").fill("1");
+    await page.getByRole("button", { name: "Set", exact: true }).click();
+    await page.getByRole("button", { name: "Start focus" }).click();
+    await page.getByRole("button", { name: "Open quiet view" }).click();
+    await page.screenshot({ path: path.join(out, "desktop-ui-quiet.png") });
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Open quiet view" }).waitFor();
+    await page.clock.fastForward(61_000);
+    await page.getByRole("button", { name: "5 min break", exact: true }).click();
+    await page.clock.fastForward(301_000);
+    await page.getByRole("button", { name: "Back to focus" }).click();
+    const records = await page.evaluate(() => window.__calls.filter(x => x.ref?.includes("recordWork")).map(x => x.args));
+    assert.equal(records.length, 1, "One credit for focus and none for break");
+    assert.equal(records[0].title, "Review sources");
+    assert.equal(records[0].durationMinutes, 1);
+    await context.close();
+  }
+  {
+    const { page, context } = await openPage({ firstRun: true, rejectedSite: "x.com" });
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: /Continue/ }).click();
+    await dialog.getByRole("button", { name: /Instagram/ }).click();
+    await dialog.getByRole("button", { name: /^X/ }).click();
+    await dialog.getByRole("button", { name: /Continue/ }).click();
+    await dialog.getByRole("button", { name: "Save for later" }).click();
+    await dialog.getByText(/Already blocked instagram.com/).waitFor();
+    await dialog.getByRole("button", { name: "Close setup" }).click();
+    assert.equal(await page.evaluate(() => localStorage.getItem("focuslock.welcome.v1.ui-review")), null);
+    await context.close();
+  }
+  {
+    const { page, context } = await openPage({ waiting: true, fakeClock: true });
+    await page.locator(".sk-hero").waitFor();
+    await page.clock.fastForward(9000);
+    await page.getByRole("button", { name: "Retry sync" }).click();
+    await page.evaluate(() => {
+      window.__fixture.waiting = false;
+      window.__fixtureVersion++;
+      window.dispatchEvent(new Event('fixture-change'));
+    });
+    await page.getByRole("button", { name: "Start focus" }).waitFor();
+    await context.close();
+  }
+  {
+    const { page, context } = await openPage({ fakeClock: true, frogPolicy: { enabled: true, setupComplete: true, appIds: ["code.exe"], domains: [] } });
+    await page.getByRole("button", { name: "Choose task here" }).click();
+    await page.getByLabel("Today's priority").fill("Practice integration");
+    await page.getByRole("button", { name: "Use this task" }).click();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.evaluate(() => window.dispatchEvent(new Event("focuslock:open-main")));
+    await page.getByRole("button", { name: "Mark Practice integration complete" }).waitFor();
+    await page.getByRole("button", { name: "Custom" }).click();
+    await page.getByLabel("Custom minutes").fill("1");
+    await page.getByRole("button", { name: "Set", exact: true }).click();
+    await page.getByRole("button", { name: "Start focus" }).click();
+    await page.clock.fastForward(61_000);
+    await page.getByText("1m tracked").waitFor();
+    await page.getByRole("button", { name: "Mark Practice integration complete" }).click();
+    await page.getByText("Complete for today").waitFor();
+    await context.close();
+  }
   // Signed-in main app: all five tabs and basic Focus interactions.
   const { context, page } = await openPage();
   await page.locator(".app-frame").waitFor();
@@ -206,12 +315,28 @@ try {
   await page.getByRole("button", { name: "Focus", exact: true }).click();
   assert.equal(await page.getByRole("button", { name: "Pause" }).count(), 1, "Running focus timer survives tab navigation");
   await page.getByRole("button", { name: "Pause" }).click();
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await page.getByRole("button", { name: "Keep session" }).click();
+  await page.getByRole("button", { name: "Resume" }).click();
+  await page.getByRole("button", { name: "Pause" }).click();
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await page.getByRole("button", { name: "Discard session" }).click();
+  await page.getByRole("button", { name: "Log work", exact: true }).click();
+  await page.getByLabel("Work minutes").fill("2.5");
+  await page.locator("#manual-log").getByRole("button", { name: "Log work" }).click();
+  await page.getByText("Enter work minutes between 1 and 480.").waitFor();
   await page.getByLabel("Work minutes").fill("35");
   await page.getByLabel("Tasks finished").fill("2");
   await page.getByLabel("Work title").fill("Fixture work log");
   await page.locator("#manual-log").getByRole("button", { name: "Log work" }).click();
   await page.getByText(/Logged 35m \+ 2 tasks/).waitFor();
   assert.ok(await page.evaluate(() => window.__calls.some(x => x.kind === "mutation" && x.ref.includes("recordWork"))), "Manual log uses fixture mutation");
+
+  await page.getByRole("button", { name: "Activity", exact: true }).click();
+  await page.getByText("Fixture work log", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "7 days", exact: true }).click();
+  await page.screenshot({ path: path.join(out, "desktop-ui-activity.png"), fullPage: true });
+  await page.getByRole("button", { name: "Session", exact: true }).click();
 
   // Boundaries app/site, zero-jank toggle stability, auto-merge, and add-site dialog.
   await page.getByRole("button", { name: "Boundaries", exact: true }).click();
@@ -584,8 +709,9 @@ try {
   // Signed-out and signed-in auth route states through the real App component.
   {
     const scenario = await openPage({ signedIn: false });
-    await scenario.page.getByRole("heading", { name: "Your time, on every device." }).waitFor();
-    await scenario.page.getByRole("button", { name: "Sign in in browser" }).click();
+    await scenario.page.getByRole("heading", { name: "Make room for one thing." }).waitFor();
+    await scenario.page.getByRole("button", { name: "Continue in browser" }).click();
+    await scenario.page.getByRole("button", { name: "Reopen browser" }).click();
     assert.ok(await scenario.page.evaluate(() => window.__calls.some(x => x.kind === "auth" && x.action === "signInInBrowser")));
     await scenario.page.screenshot({ path: path.join(out, "desktop-ui-signed-out.png"), fullPage: true });
     await scenario.context.close();
@@ -665,7 +791,7 @@ try {
   const report = {
     fixtureData: true,
     routes: ["five main tabs", "auth loading/signed-out", "configuration error", "ErrorBoundary", "Nuke confirm/active/check-in", "blocker boundary/limit/permanent/Frog", "browser repair supported/unsupported"],
-    interactions: ["timer start/pause", "manual work log", "app/site switch", "add website", "create/edit group", "merged-group row/detail Block/Limit switches and member delegation", "Boundaries wide columns and narrow segmented tabs", "Permalock confirmation cancel", "Settings category navigation", "Account back to Settings", "Boundaries Lock control", "Strict until-time form", "Nuke confirmation cancel", "check-in send", "browser repair extension action"],
+    interactions: ["first-run setup, confirmation, replay, partial failure", "Frog host picker, return and explicit completion", "loading recovery", "timer start, pause, reset, restart recovery, focus and break completion", "quiet view and local notes", "manual work log", "app/site switch", "add website", "create/edit group", "merged-group row/detail Block/Limit switches and member delegation", "Boundaries wide columns and narrow segmented tabs", "Permalock confirmation cancel", "Settings category navigation", "Account back to Settings", "Boundaries Lock control", "Strict until-time form", "Nuke confirmation cancel", "check-in send", "browser repair extension action"],
     widths, overflowChecks, shortDialogHeights: [720, 480], screenshots: true, runtimeErrors: errors,
   };
   await writeFile(path.join(out, "desktop-ui-results.json"), JSON.stringify(report, null, 2));

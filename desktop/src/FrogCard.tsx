@@ -44,7 +44,9 @@ export default function FrogCard({
     <div className="frog-card-head">
       <div className="frog-card-title">
         <h2>Eat the Frog</h2>
-        <p>{state.emergencyDisabled ? "Emergency exit used · disabled on this PC" : "Choose your essentials before enabling this PC · Ctrl+Shift+Alt+F12 exits Frog"}</p>
+        <p>{state.emergencyDisabled
+          ? "Emergency exit used · disabled on this PC"
+          : "Use only your essentials until you finish one task and meet your focus goal."}</p>
       </div>
     </div>
     <div className="frog-actions">
@@ -95,8 +97,22 @@ export default function FrogCard({
           >
             {state.phase === "not_armed" ? "Prepare task" : desktopLauncherAvailable
               ? voidUi.busy ? "Opening Frog…" : state.phase === "pick_frog" ? "Pick task" : "Open Frog"
-              : state.phase === "pick_frog" || !frog ? "Pick task" : "Open Frog"}
+              : state.phase === "pick_frog" || !frog ? "Pick task" : "Choose another task"}
           </button>
+        </div>}
+        {(state.phase === "pick_frog" || state.phase === "working") && <div className="frog-actions frog-host-actions">
+          {desktopLauncherAvailable && <button type="button" className="frog-secondary-button" onClick={() => setPickerOpen(true)}>
+            {state.phase === "pick_frog" ? "Choose task here" : "Choose another task"}
+          </button>}
+          {state.phase === "working" && !state.tickedOff && <button
+            type="button"
+            className="frog-secondary-button"
+            onClick={() => actions.tickOffFrog(true)}
+            aria-label={`Mark ${frog?.title || "task"} complete`}
+          >
+            Task complete
+          </button>}
+          {state.phase === "working" && state.tickedOff && <span className="frog-completion-status" role="status">Task marked complete</span>}
         </div>}
         {desktopLauncherAvailable && voidUi.error && (
           <p className="frog-launcher-error" role="alert">{voidUi.error}</p>

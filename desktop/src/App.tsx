@@ -8,7 +8,7 @@ import {
 import { SignIn } from "@clerk/clerk-react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api as convexApi } from "../../convex/_generated/api";
 import {
   localDate,
@@ -53,7 +53,6 @@ import {
   useFrogState,
 } from "./frog";
 import {
-  computeEarnedMinutesCredited,
   loadCachedTickTickSnapshot,
   loadLocalTickTickState,
   loadTickTickOAuthConfig,
@@ -72,6 +71,11 @@ import TickTickConnectionsSection from "./TickTickConnectionsSection";
 import NukeOverlay, { NukeButton } from "./NukeOverlay";
 import "./styles.css";
 import "./loading.css";
+import { createSession } from "./session";
+import { ReturnToSession, SessionController, SessionPanel } from "./SessionPanel";
+import { needsWelcome, Welcome, welcomeKey } from "./Welcome";
+import { Valley } from "./Valley";
+import "./workspace.css";
 
 const api: any = convexApi;
 type Tab = "focus" | "boundaries" | "permalock" | "settings" | "account";
@@ -177,10 +181,9 @@ function Icon({
   const paths: Record<string, React.ReactNode> = {
     focus: (
       <>
-        <rect x="4" y="4" width="6" height="6" rx="1" />
-        <rect x="14" y="4" width="6" height="6" rx="1" />
-        <rect x="4" y="14" width="6" height="6" rx="1" />
-        <rect x="14" y="14" width="6" height="6" rx="1" />
+        <circle cx="12" cy="12" r="9" />
+        <circle cx="12" cy="12" r="5" />
+        <circle cx="12" cy="12" r="1" />
       </>
     ),
     grid: (
@@ -299,10 +302,6 @@ function formatSyncAge(ageMs: number) {
   }
   const ageDays = Math.floor(ageHours / 24);
   return `${ageDays} day${ageDays === 1 ? "" : "s"} ago`;
-}
-function formatBank(seconds: number) {
-  const total = Math.max(0, Math.floor(seconds || 0));
-  return `${Math.floor(total / 60)}m ${String(total % 60).padStart(2, "0")}s`;
 }
 function todayLabel() {
   return new Intl.DateTimeFormat(undefined, {
@@ -1258,10 +1257,12 @@ function SignInPage() {
   const auth = useFocusAuth();
   const native = tauriAvailable();
   const [opening, setOpening] = useState(false);
+  const [waiting, setWaiting] = useState(false);
   async function openBrowser() {
     setOpening(true);
     try {
       await auth.signInInBrowser();
+      setWaiting(true);
     } finally {
       setOpening(false);
     }
@@ -1269,44 +1270,25 @@ function SignInPage() {
   return (
     <main className="auth-page">
       <section className="auth-intro">
-        <div className="brand-mark">
-          <Icon name="lock" size={22} />
-        </div>
-        <p className="eyebrow">FocusLock for Windows</p>
-        <h1>Your time, on every device.</h1>
-        <p>
-          Sign in with the same account as Android. Your balance, boundaries,
-          work history and tracked device usage stay together.
-        </p>
-        <div className="auth-points">
-          <span>
-            <Icon name="monitor" /> Windows app tracking
-          </span>
-          <span>
-            <Icon name="globe" /> Website tracking
-          </span>
-          <span>
-            <Icon name="sync" /> Account sync
-          </span>
-        </div>
+        <Valley />
+        <div className="auth-brand"><span className="brand-mark"><Icon name="lock" size={18} /></span>FocusLock</div>
+        <h1>Make room for one thing.</h1>
+        <p>Pick a task, block distractions and earn time for a break.</p>
       </section>
       <section className="auth-panel" aria-label="Sign in">
         {native ? (
           <div className="browser-auth">
-            <Icon name="user" size={28} />
-            <h2>Continue in your browser</h2>
-            <p>
-              FocusLock opens your default browser to sign in with your existing
-              account.
-            </p>
+            <p className="eyebrow">FocusLock for Windows</p>
+            <h2>{waiting && !auth.error ? "Finish in your browser" : "Welcome to FocusLock"}</h2>
+            <p role="status">{waiting && !auth.error ? "Return here after signing in. If you closed the tab, you can reopen it below." : "Sign in or create an account in your browser. Your boundaries, work history and leisure credits sync across devices."}</p>
             <button
               className="primary-button"
               onClick={openBrowser}
               disabled={opening}
             >
-              {opening ? "Opening browser…" : "Sign in in browser"}
+              {opening ? "Opening browser…" : auth.error ? "Try sign-in again" : waiting ? "Reopen browser" : "Continue in browser"}
             </button>
-            {auth.error && <p className="inline-error">{auth.error}</p>}
+            {auth.error && <p className="inline-error" role="alert">{auth.error}</p>}
           </div>
         ) : (
           <SignIn
@@ -1339,178 +1321,30 @@ function SignInPage() {
   );
 }
 
-type FocusTimerSnapshot = {
-  minutes: number;
-  left: number;
-  running: boolean;
-  saved: boolean;
-};
-
-const focusTimerStore = (() => {
-  let state: FocusTimerSnapshot = { minutes: 25, left: 25 * 60, running: false, saved: false };
-  let endAt: number | null = null;
-  let tickId: number | null = null;
-  let frogTickId: number | null = null;
-  let frogPendingSeconds = 0;
-  const listeners = new Set<() => void>();
-  const notify = () => {
-    for (const listener of listeners) listener();
-  };
-  const flushFrogPending = () => {
-    if (frogPendingSeconds > 0) {
-      addTrackedSeconds(frogPendingSeconds);
-      frogPendingSeconds = 0;
-    }
-  };
-  const stopIntervals = () => {
-    if (tickId !== null) {
-      window.clearInterval(tickId);
-      tickId = null;
-    }
-    if (frogTickId !== null) {
-      window.clearInterval(frogTickId);
-      frogTickId = null;
-    }
-    flushFrogPending();
-  };
-  const startIntervals = () => {
-    if (tickId === null) {
-      tickId = window.setInterval(() => {
-        if (endAt === null) return;
-        const next = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
-        if (next !== state.left) {
-          state = next === 0
-            ? { ...state, left: 0, running: false }
-            : { ...state, left: next };
-          if (next === 0) {
-            endAt = null;
-            stopIntervals();
-          }
-          notify();
-        }
-      }, 250);
-    }
-    if (frogTickId === null) {
-      frogTickId = window.setInterval(() => {
-        frogPendingSeconds += 1;
-        if (frogPendingSeconds >= 5) {
-          addTrackedSeconds(frogPendingSeconds);
-          frogPendingSeconds = 0;
-        }
-      }, 1000);
-    }
-  };
-  return {
-    getSnapshot: () => state,
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
-    },
-    setMinutes: (m: number) => {
-      if (state.running) return;
-      endAt = null;
-      state = { minutes: m, left: m * 60, running: false, saved: false };
-      notify();
-    },
-    toggle: () => {
-      if (state.running) {
-        const remaining = endAt !== null
-          ? Math.max(0, Math.ceil((endAt - Date.now()) / 1000))
-          : state.left;
-        endAt = null;
-        stopIntervals();
-        state = { ...state, left: remaining, running: false };
-        notify();
-        return;
-      }
-      window.dispatchEvent(
-        new CustomEvent("focuslock:exclusive-timer", { detail: { owner: "focus" } }),
-      );
-      const startingSeconds = state.left === 0 ? state.minutes * 60 : state.left;
-      endAt = Date.now() + startingSeconds * 1000;
-      state = {
-        ...state,
-        left: startingSeconds,
-        running: true,
-        saved: state.left === 0 ? false : state.saved,
-      };
-      startIntervals();
-      notify();
-    },
-    pauseFromExternal: () => {
-      if (!state.running) return;
-      const remaining = endAt !== null
-        ? Math.max(0, Math.ceil((endAt - Date.now()) / 1000))
-        : state.left;
-      endAt = null;
-      stopIntervals();
-      state = { ...state, left: remaining, running: false };
-      notify();
-    },
-    reset: () => {
-      endAt = null;
-      stopIntervals();
-      state = { ...state, running: false, left: state.minutes * 60, saved: false };
-      notify();
-    },
-    markSaved: () => {
-      if (state.saved) return;
-      state = { ...state, saved: true };
-      notify();
-    },
-  };
-})();
-
-function useFocusTimerSnapshot() {
-  return useSyncExternalStore(
-    focusTimerStore.subscribe,
-    focusTimerStore.getSnapshot,
-    focusTimerStore.getSnapshot,
-  );
-}
-
-// Isolated timer completion + exclusive-timer bridge so DesktopApp never
-// re-renders on 1Hz countdown ticks.
-function FocusTimerController({ workRatio }: { workRatio: number }) {
-  const recordTimerWork = useDurableMutation(api.focus.recordWork);
-  const { left, saved, minutes } = useFocusTimerSnapshot();
-  const ratioRef = useRef(workRatio);
-  ratioRef.current = workRatio;
-
-  useEffect(() => {
-    const onExclusiveTimer = (event: Event) => {
-      const owner = (event as CustomEvent<{ owner?: string }>).detail?.owner;
-      if (owner !== "focus") focusTimerStore.pauseFromExternal();
-    };
-    window.addEventListener("focuslock:exclusive-timer", onExclusiveTimer);
-    return () => window.removeEventListener("focuslock:exclusive-timer", onExclusiveTimer);
-  }, []);
-
-  useEffect(() => {
-    if (left !== 0 || saved) return;
-    focusTimerStore.markSaved();
-    const ratio = Math.max(1, ratioRef.current || 4);
-    const earned = Math.floor(minutes / ratio);
-    const now = Date.now();
-    recordTimerWork({
-      recordId: `windows_${now}`,
-      title: "Desktop focus",
-      durationMinutes: minutes,
-      timestamp: now,
-      source: "DESKTOP_TIMER",
-      earnedMinutesCredited: earned,
-      date: localDate(now),
-      tasksCompleted: 0,
-    }).catch((err) => console.warn("[focuslock] focus timer saved for retry", err));
-  }, [left, saved, minutes, recordTimerWork]);
-
-  return null;
-}
-
 function DesktopApp() {
   const auth = useFocusAuth();
   useMutationReplay();
   const [tab, setTab] = useState<Tab>("focus");
+  const account = auth.user!.id;
+  const [session] = useState(() => createSession(account, localStorage, addTrackedSeconds));
+  const [welcome, setWelcome] = useState(() => needsWelcome(account));
+  const [quiet, setQuiet] = useState(false);
+  const [activity, setActivity] = useState(false);
+  const showSession = useCallback(() => {
+    setTab("focus");
+    setActivity(false);
+    setQuiet(false);
+    setWelcome(false);
+    window.scrollTo(0, 0);
+  }, []);
+  useEffect(() => {
+    window.addEventListener("focuslock:open-main", showSession);
+    return () => window.removeEventListener("focuslock:open-main", showSession);
+  }, [showSession]);
+  useEffect(() => {
+    window.scrollTo(0, 0);
+    if (tab !== "focus") { setQuiet(false); setActivity(false); }
+  }, [tab]);
   const [settingsSectionRequest, setSettingsSectionRequest] = useState<
     "overview" | "connections" | "routine" | "protection" | "preferences" | null
   >(null);
@@ -2126,6 +1960,8 @@ function DesktopApp() {
       usageJsonRef.current = null;
       setSyncWarning(null);
     }
+    let retryTimer: number | undefined;
+    let retryDelay = 15_000;
     const push = async (force = false) => {
       const snap = snapshotRef.current;
       if (!snap || uploadInFlightRef.current) return;
@@ -2174,7 +2010,7 @@ function DesktopApp() {
             deviceId,
             name: snap.device.name,
             platform: "windows",
-            appVersion: "0.7.0",
+            appVersion: "0.8.0",
             trackingStatus: snap.running ? "active" : "paused",
             statusDetail: trackerErrorRef.current || undefined,
             lastSeen: now,
@@ -2213,6 +2049,8 @@ function DesktopApp() {
           await pinnedClient.mutation(syncApi.heartbeat, pending.heartbeat);
         }
         acknowledgeSync(accountKey, deviceId, pending);
+        window.clearTimeout(retryTimer);
+        retryDelay = 15_000;
         if (!cancelled && expiredUsage > 0) {
           const windowLabel = oldestAcceptedDate
             ? `history window (before ${oldestAcceptedDate})`
@@ -2228,7 +2066,12 @@ function DesktopApp() {
         lastHeartbeatRef.current = Date.now();
         if (!cancelled) { setLastSyncAt(Date.now()); setSyncError(null); }
       } catch (err) {
-        if (!cancelled) setSyncError(`Upload pending: ${String(err)}`);
+        if (!cancelled) {
+          setSyncError(`Upload pending: ${String(err)}`);
+          window.clearTimeout(retryTimer);
+          retryTimer = window.setTimeout(() => void push(), retryDelay);
+          retryDelay = Math.min(retryDelay * 2, 5 * 60_000);
+        }
         console.warn("[focuslock] heartbeat/usage upload failed; retrying", err);
       } finally {
         uploadInFlightRef.current = false;
@@ -2243,6 +2086,7 @@ function DesktopApp() {
     window.addEventListener("online", onOnline);
     return () => {
       cancelled = true;
+      window.clearTimeout(retryTimer);
       if (pushRef.current === push) pushRef.current = null;
       window.clearInterval(id);
       window.removeEventListener("online", onOnline);
@@ -2256,6 +2100,7 @@ function DesktopApp() {
     targets: { appIds: string[]; domains: string[] };
     reasons: Record<string, string>;
   } | null>(null);
+  const [blockError, setBlockError] = useState<string | null>(null);
   const blockedInvokedJsonRef = useRef("");
   const browserPolicyJsonRef = useRef("");
   const blockedTimerRef = useRef<number | null>(null);
@@ -2285,7 +2130,13 @@ function DesktopApp() {
     invoke("set_blocked_targets", {
       targets: payload.targets,
       reasons: payload.reasons,
-    }).catch(() => undefined);
+    }).then(() => setBlockError(null)).catch(() => {
+      if (blockedInvokedJsonRef.current === json) blockedInvokedJsonRef.current = "";
+      setBlockError("Windows could not apply your blocks. Retrying…");
+      if (blockedTimerRef.current === null && blockedTargetsRef.current) {
+        blockedTimerRef.current = window.setTimeout(flushBlockedTargets, 5000);
+      }
+    });
   }, []);
   useEffect(() => {
     if (!tauriAvailable() || !dashboard) return;
@@ -2308,6 +2159,7 @@ function DesktopApp() {
   }, [dashboard, groups, todayUsage, todayKey, snapshot, frogLock, permanentTargets, flushBlockedTargets]);
   useEffect(
     () => () => {
+      blockedTargetsRef.current = null;
       if (blockedTimerRef.current !== null) {
         window.clearTimeout(blockedTimerRef.current);
         blockedTimerRef.current = null;
@@ -2335,7 +2187,7 @@ function DesktopApp() {
     let cancelled = false;
     let unlisten: (() => void) | undefined;
     listen<{ view?: string }>("focuslock://navigate", (event) => {
-      if (event.payload?.view === "home") setTab("focus");
+      if (event.payload?.view === "home") showSession();
     })
       .then((stop) => {
         if (cancelled) stop();
@@ -2346,7 +2198,7 @@ function DesktopApp() {
       cancelled = true;
       unlisten?.();
     };
-  }, []);
+  }, [showSession]);
   // Keep the progress state until the real requests finish.
   const syncNow = useCallback(async () => {
     setSyncing(true);
@@ -2395,8 +2247,22 @@ function DesktopApp() {
   );
   const clearPendingMerge = useCallback(() => setPendingMerge(null), []);
   return (
-    <div className="app-frame">
-      <FocusTimerController workRatio={workRatio} />
+    <div className={quiet && tab === "focus" && !activity ? "app-frame quiet-view" : "app-frame"}>
+      <SessionController session={session} ratio={workRatio} />
+      {welcome && dashboard && nuke !== undefined && !nuke?.isActive && !frogSetupOpen && !frogLock.locked && (
+        <Welcome session={session} ratio={workRatio} protectedSites={[
+          ...(dashboard.sites || []).filter((site: SiteItem) => site.isBlocked).map((site: SiteItem) => normalizeSiteKey(site.domain)),
+          ...(dashboard.permanentBlocks || []).filter((item: any) => item.targetKind === "website").map((item: any) => normalizeSiteKey(item.targetKey)),
+        ]}
+          locked={boundariesLock || signOutStrictActive} running={Boolean(snapshot?.running && !trackerError)}
+          onClose={(finished, incomplete) => {
+            if (!incomplete) {
+              try { localStorage.setItem(welcomeKey(account), "done"); } catch { /* Setup stays replayable. */ }
+            }
+            setWelcome(false);
+            if (finished) showSession();
+          }} />
+      )}
       {frogSetupOpen && <FrogSetup
         initialApps={frog.state.essentialAppIds}
         initialDomains={frog.state.essentialDomains}
@@ -2423,7 +2289,7 @@ function DesktopApp() {
             active={tab === "focus"}
             icon="focus"
             label="Focus"
-            onClick={() => setTab("focus")}
+            onClick={showSession}
           />
           <NavButton
             active={tab === "boundaries"}
@@ -2450,6 +2316,7 @@ function DesktopApp() {
             onClick={() => { setAccountReturnToSettings(false); setTab("account"); }}
           />
         </nav>
+        {tab !== "focus" && <ReturnToSession session={session} onClick={showSession} />}
         <div className="rail-footer">
           <div className={`tracker-pill ${snapshot?.running ? "online" : ""}`}>
             <span />
@@ -2477,9 +2344,14 @@ function DesktopApp() {
       <main className="workspace" id="main-content">
         {uninstallGuardError && <p role="alert" className="error-text">{uninstallGuardError}</p>}
         {dashboard === undefined && tab !== "account" ? (
-          <DashboardSkeleton />
+          <DashboardSkeleton onRetry={syncNow} syncing={syncing} error={syncError || auth.error} />
         ) : tab === "focus" ? (
           <FocusPage
+            session={session} account={account}
+            activity={activity} setActivity={setActivity}
+            quiet={quiet} setQuiet={setQuiet}
+            onBoundaries={() => setTab("boundaries")}
+            onProtection={() => { setSettingsSectionRequest("protection"); setTab("settings"); }}
             dashboard={dashboard}
             usage={usage}
             todayUsage={todayUsage}
@@ -2495,7 +2367,7 @@ function DesktopApp() {
             historyWarning={syncWarning}
             snapshot={snapshot}
             status={status}
-            trackerError={trackerError}
+            trackerError={blockError || trackerError || (frogLock.locked ? nativeFrog.error : null)}
             workRatio={workRatio}
             taskBonus={taskBonus}
             knownTargets={knownTargets}
@@ -2531,6 +2403,8 @@ function DesktopApp() {
           />
         ) : tab === "settings" ? (
           <SettingsPage
+            onWelcome={() => setWelcome(true)}
+            setupDisabled={Boolean(frogLock.locked || nuke?.isActive)}
             dashboard={dashboard}
             snapshot={snapshot}
             status={status}
@@ -2866,6 +2740,7 @@ const PermalockPage = memo(function PermalockPage({
 // change-detected upstream, devices uses a stable EMPTY fallback), so
 // unrelated DesktopApp state updates skip re-rendering the whole page.
 const FocusPage = memo(function FocusPage({
+  session, account, activity, setActivity, quiet, setQuiet, onBoundaries, onProtection,
   dashboard,
   usage: syncedUsage,
   todayUsage,
@@ -2972,30 +2847,12 @@ const FocusPage = memo(function FocusPage({
     };
   }, [dashboard?.apps, dashboard?.sites, knownTargets, snapshot?.usage]);
   const [showAllHistory, setShowAllHistory] = useState(false);
-  const [activeSection, setActiveSection] = useState(0);
-  const ringsRef = useRef<HTMLElement | null>(null);
-  const graphRef = useRef<HTMLElement | null>(null);
-  const historyRef = useRef<HTMLElement | null>(null);
-  // Page dots mirror the Android dashboard: overview -> focus graph -> recent work.
-  useEffect(() => {
-    const nodes = [ringsRef.current, graphRef.current, historyRef.current].filter(
-      Boolean,
-    ) as HTMLElement[];
-    if (!nodes.length || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const visible = entries
-          .filter((entry) => entry.isIntersecting)
-          .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
-        if (!visible) return;
-        const index = nodes.indexOf(visible.target as HTMLElement);
-        if (index >= 0) setActiveSection(index);
-      },
-      { rootMargin: "-20% 0px -55% 0px", threshold: [0.15, 0.4, 0.75] },
-    );
-    nodes.forEach((node) => observer.observe(node));
-    return () => observer.disconnect();
-  }, []);
+  const [manual, setManual] = useState(false);
+  const [note, setNote] = useState(() => {
+    try { return localStorage.getItem("focuslock.note." + encodeURIComponent(account)) || ""; }
+    catch { return ""; }
+  });
+  const [noteError, setNoteError] = useState(false);
   const focusSeconds = todayWorkSeconds(dashboard?.state, todayKey);
   const focusMinutes = Math.floor(focusSeconds / 60);
   const leisureSeconds = boundaryLeisureSeconds(todayUsage, localUsage, localDeviceId, todayKey, dashboard);
@@ -3008,49 +2865,73 @@ const FocusPage = memo(function FocusPage({
     ? ticktick.snapshot.openTasks || []
     : [];
   const visibleRecords = showAllHistory ? records : records.slice(0, 3);
-  function jumpToSection(index: number) {
-    const node = [ringsRef.current, graphRef.current, historyRef.current][index];
-    node?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }
+  const issue = trackerError || status?.lastError || status?.browserProtectionError;
+  const tracking = snapshot?.running && status?.running;
+  const browserUnavailable = status?.browserProtectionRequired && status?.browserProtectionEnabled &&
+    (status.browserProtection?.healthy === false || status.browserProtectionScanState === "scan_error");
+  const active = tracking && status?.enforcementActive && !issue && !browserUnavailable;
+  const protection = issue ? "Check protection" : !snapshot || !status ? "Checking PC…"
+    : !tracking ? "Tracking paused" : browserUnavailable ? "Check browser"
+    : active ? "Protection active" : "No active blocks";
+  const openProtection = !tracking || issue || browserUnavailable ? onProtection : onBoundaries;
   return (
     <div className="page focus-page">
-      <header className="page-header">
+      <header className="page-header session-header">
         <div>
           <p className="eyebrow">{todayLabel()}</p>
           <h1>Focus</h1>
         </div>
-        <div className={`status-badge ${snapshot?.running ? "ok" : "warn"}`}>
-          <span />
-          {snapshot?.running ? "Protection active" : "Setup needed"}
+        <div className="view-choice" role="group" aria-label="Focus view">
+          <button aria-pressed={!activity} onClick={() => setActivity(false)}>Session</button>
+          <button aria-pressed={activity} onClick={() => setActivity(true)}>Activity</button>
         </div>
+        <button className={`status-badge ${active ? "ok" : "warn"}`} onClick={openProtection}>
+          <span />{protection}
+        </button>
       </header>
-      <ProtectionWarning
-        trackerError={trackerError}
-        snapshot={snapshot}
-        status={status}
-        devices={devices}
-      />
-      {DESKTOP_FROG_ENABLED && (
-        <FrogCard
-          catalog={frogCatalog}
-          openTasks={ticktickOpenTasks}
-          ticktickConnected={Boolean(ticktick?.connection)}
-        />
-      )}
-      <section className="hero-balance">
-        <div>
-          <p className="section-label">Available leisure credits</p>
-          <div className="balance">{fmt(state.creditBalanceSeconds || 0)}</div>
-          <p className="balance-caption">
-            {(state.creditBalanceSeconds || 0) > 0
-              ? "Ready when you are"
-              : "Earn a little breathing room"}
-          </p>
-          <p>Focused work earns leisure time across Android, Windows, and Chrome.</p>
+      <ProtectionWarning trackerError={issue} snapshot={snapshot} status={status}
+        browserUnavailable={browserUnavailable} onProtection={onProtection} />
+      {!activity ? <>
+        <div className="session-layout">
+          <SessionPanel session={session} ratio={workRatio} tasks={ticktickOpenTasks} quiet={quiet} onQuiet={setQuiet} />
+          <section className="daily-summary" aria-label="Today's summary">
+            <div className="summary-heading">
+              <h2>Today</h2>
+              <button className="text-link" onClick={() => setActivity(true)}>Details →</button>
+            </div>
+            <div className="daily-progress">
+              <strong>{fmt(focusSeconds)}</strong>
+              <span>focused of {DAILY_FOCUS_GOAL_MINUTES / 60}h</span>
+              <progress max={DAILY_FOCUS_GOAL_MINUTES * 60} value={Math.min(focusSeconds, DAILY_FOCUS_GOAL_MINUTES * 60)} aria-label="Daily focus goal" />
+            </div>
+            <dl>
+              <div><dt>Leisure left</dt><dd>{fmt(state.creditBalanceSeconds || 0)}</dd></div>
+              <div><dt>Leisure used</dt><dd>{leisureSeconds === null ? "—" : fmt(leisureSeconds)}</dd></div>
+              <div><dt>Tasks done</dt><dd>{tasksDone}</dd></div>
+            </dl>
+            <button className="secondary-button" onClick={() => setManual(!manual)} aria-expanded={manual}>
+              <Icon name="plus" size={16} />{manual ? "Close work log" : "Log work"}
+            </button>
+          </section>
         </div>
-        <FocusTimer workRatio={workRatio} />
-      </section>
-      <div className="focus-bento-row">
+        {syncError && <div className="notice session-sync" role="alert"><span>{syncError}</span><button className="secondary-button" disabled={syncing} onClick={onSyncNow}>Retry sync</button></div>}
+        {manual && <ManualWorkLog workRatio={workRatio} taskBonus={taskBonus} />}
+        {DESKTOP_FROG_ENABLED && (
+          <FrogCard catalog={frogCatalog} openTasks={ticktickOpenTasks} ticktickConnected={Boolean(ticktick?.connection)} />
+        )}
+        <section className="scratchpad">
+          <div><label htmlFor="later-note">For later</label><small>{noteError ? "Couldn’t save on this PC" : "Private to this PC"}</small></div>
+          <textarea id="later-note" rows={2} maxLength={4000} value={note}
+            placeholder="Jot down a distraction and get back to it after your session."
+            onChange={e => {
+              const value = e.target.value;
+              setNote(value);
+              try { localStorage.setItem("focuslock.note." + encodeURIComponent(account), value); setNoteError(false); }
+              catch { setNoteError(true); }
+            }} />
+        </section>
+      </> : <>
+      <ReturnToSession session={session} onClick={() => setActivity(false)} />
       <section className="today-time" aria-label="Today's time">
         <div className="section-heading">
           <h2>Today's time</h2>
@@ -3077,14 +2958,8 @@ const FocusPage = memo(function FocusPage({
             : "Synced time + current PC activity · Sync now to send the latest PC time"}
         </p>
       </section>
-      <ManualWorkLog
-        dashboard={dashboard}
-        workRatio={workRatio}
-        taskBonus={taskBonus}
-      />
-      </div>
       <div className="focus-bento-row">
-      <section className="focus-overview" ref={ringsRef}>
+      <section className="focus-overview">
         <div className="rings-panel">
           <ProgressRings focusMinutes={focusMinutes} tasksDone={tasksDone} />
           <div className="rings-cards">
@@ -3138,24 +3013,8 @@ const FocusPage = memo(function FocusPage({
             value={fmt(state.lastResetDate === todayKey ? state.totalScrollSecondsToday || 0 : 0)}
           />
         </div>
-        <PageDots active={activeSection} onSelect={jumpToSection} />
-        <div className="overview-actions">
-          <button className="secondary-button" onClick={() => jumpToSection(1)}>
-            <Icon name="clock" /> Focus graph
-          </button>
-          <button
-            className="secondary-button"
-            onClick={() => {
-              setShowAllHistory((value) => !value);
-              jumpToSection(2);
-            }}
-          >
-            <Icon name="clock" />
-            {showAllHistory ? "Show less" : "History — show all"}
-          </button>
-        </div>
       </section>
-      <section className="content-section day-graph-section" ref={graphRef}>
+      <section className="content-section day-graph-section">
         <FocusThroughDay sessions={sessions} records={records} todayKey={todayKey} />
       </section>
       </div>
@@ -3174,15 +3033,14 @@ const FocusPage = memo(function FocusPage({
         </div>
         <div
           className="segment usage-range"
-          role="tablist"
+          role="group"
           aria-label="Usage range"
         >
           {USAGE_RANGES.map((entry) => (
             <button
               key={entry.id}
               type="button"
-              role="tab"
-              aria-selected={usageRange === entry.id}
+              aria-pressed={usageRange === entry.id}
               className={usageRange === entry.id ? "active" : ""}
               onClick={() => onUsageRangeChange?.(entry.id)}
             >
@@ -3237,7 +3095,7 @@ const FocusPage = memo(function FocusPage({
           onMerge={onMerge}
         />
       </section>
-      <section className="content-section" ref={historyRef}>
+      <section className="content-section">
         <div className="section-heading">
           <div>
             <p className="section-label">Recent work</p>
@@ -3283,7 +3141,7 @@ const FocusPage = memo(function FocusPage({
         )}
       </section>
       </div>
-      <ScrollBankCaption seconds={state.creditBalanceSeconds || 0} />
+      </>}
     </div>
   );
 });
@@ -3509,158 +3367,25 @@ function FocusThroughDay({
   );
 }
 
-function PageDots({
-  active,
-  onSelect,
-}: {
-  active: number;
-  onSelect: (index: number) => void;
-}) {
-  const labels = ["Overview", "Focus graph", "Recent work"];
+function ProtectionWarning({ trackerError, snapshot, status, browserUnavailable, onProtection }: any) {
+  const paused = snapshot && (!snapshot.running || status?.running === false);
+  if (!trackerError && !paused && !browserUnavailable) return null;
   return (
-    <div className="page-dots" role="tablist" aria-label="Focus sections">
-      {labels.map((label, index) => (
-        <button
-          key={label}
-          type="button"
-          role="tab"
-          aria-label={label}
-          aria-selected={active === index}
-          className={`page-dot ${active === index ? "active" : ""}`}
-          onClick={() => onSelect(index)}
-        />
-      ))}
-    </div>
-  );
-}
-
-function ProtectionWarning({ trackerError, snapshot, status, devices }: any) {
-  const issues: { key: string; title: string; body: string }[] = [];
-  if (trackerError) {
-    issues.push({
-      key: "tracker",
-      title: "Native tracking unavailable",
-      body: trackerError,
-    });
-  }
-  if (status?.lastError) {
-    issues.push({
-      key: "last-error",
-      title: "Tracker reported a problem",
-      body: String(status.lastError),
-    });
-  }
-  if (snapshot && !snapshot.running) {
-    issues.push({
-      key: "paused",
-      title: "Windows tracking is paused",
-      body: "Turn App activity back on in Settings so today's screen time and blocks stay accurate.",
-    });
-  }
-  const enforcement =
-    status?.enforcementActive ??
-    Boolean(
-      snapshot?.blockedTargets &&
-        ((snapshot.blockedTargets.appIds?.length || 0) > 0 ||
-          (snapshot.blockedTargets.domains?.length || 0) > 0),
-    );
-  if (snapshot?.running && !enforcement) {
-    issues.push({
-      key: "enforcement",
-      title: "No blocked targets enforced",
-      body: "Block at least one app or website in Boundaries so Windows protection is active.",
-    });
-  }
-  if (snapshot && !(devices?.length > 0)) {
-    issues.push({
-      key: "sync",
-      title: "No devices synced yet",
-      body: "Keep this window open while signed in to register this PC, or sign in on Android to sync.",
-    });
-  }
-  if (!issues.length) return null;
-  return (
-    <section className="protection-warning" aria-live="polite">
-      <span className="warning-icon">
-        <Icon name="monitor" />
-      </span>
+    <section className="protection-warning" role="alert">
+      <Icon name="shield" />
       <div>
-        <strong>Finish setting up protection</strong>
-        <ul>
-          {issues.map((issue) => (
-            <li key={issue.key}>
-              <b>{issue.title}.</b> {issue.body}
-            </li>
-          ))}
-        </ul>
+        <strong>{paused ? "Windows tracking is paused" : browserUnavailable ? "Check your browser connection" : "Windows protection needs attention"}</strong>
+        <p>{trackerError || (paused ? "Turn on App activity to resume tracking and blocking." : browserProtectionStatusLabel(status, true))}</p>
       </div>
+      <button className="secondary-button" onClick={onProtection}>Review protection</button>
     </section>
   );
 }
 
-function ScrollBankCaption({ seconds }: { seconds: number }) {
-  return (
-    <div className="scroll-bank-caption">
-      <Icon name="clock" size={16} />
-      <span>Scroll bank (from focus): {formatBank(seconds)}</span>
-    </div>
-  );
-}
-
-function FocusTimer({
-  workRatio,
-}: {
-  workRatio: number;
-}) {
-  const { minutes, left, running } = useFocusTimerSnapshot();
-  const mm = Math.floor(left / 60),
-    ss = left % 60;
-  const canReset = !running && left > 0 && left < minutes * 60;
-  const previewEarned = computeEarnedMinutesCredited(minutes, workRatio || 4);
-  return (
-    <div className="timer-panel">
-      <div className="timer-presets">
-        {[15, 25, 50].map((m) => (
-          <button
-            key={m}
-            type="button"
-            className={minutes === m ? "active" : ""}
-            disabled={running}
-            onClick={() => focusTimerStore.setMinutes(m)}
-          >
-            {m}m
-          </button>
-        ))}
-      </div>
-      <div className="timer-value">
-        {String(mm).padStart(2, "0")}:{String(ss).padStart(2, "0")}
-      </div>
-      <p className="timer-earn-hint">Earns +{previewEarned}m break credit at {Math.max(1, workRatio || 4)}:1</p>
-      <div className="timer-actions">
-        <button
-          type="button"
-          className="primary-button"
-          onClick={focusTimerStore.toggle}
-        >
-          <Icon name={running ? "pause" : "play"} />
-          {running ? "Pause" : left === 0 ? "Start again" : canReset ? "Resume" : "Start focus"}
-        </button>
-        {canReset && (
-          <button type="button" className="secondary-button" onClick={focusTimerStore.reset}>
-            Reset
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
 function ManualWorkLog({
-  dashboard,
   workRatio,
   taskBonus,
 }: {
-  dashboard: any;
   workRatio: number;
   taskBonus: number;
 }) {
@@ -3671,19 +3396,18 @@ function ManualWorkLog({
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const dashRef = useRef(dashboard);
-  dashRef.current = dashboard;
   async function submit() {
+    if (busy) return;
     const trimmedMins = minsText.trim();
     const rawMins = trimmedMins ? Number(trimmedMins) : NaN;
-    if (!Number.isFinite(rawMins) || Math.floor(rawMins) < 1 || Math.floor(rawMins) > 480) {
+    if (!/^\d+$/.test(trimmedMins) || rawMins < 1 || rawMins > 480) {
       setError("Enter work minutes between 1 and 480.");
       setDone(null);
       return;
     }
     const trimmedTasks = tasksText.trim();
     const rawTasks = trimmedTasks ? Number(trimmedTasks) : 0;
-    if (!Number.isFinite(rawTasks) || Math.floor(rawTasks) < 0 || Math.floor(rawTasks) > 100) {
+    if (!/^\d*$/.test(trimmedTasks) || rawTasks < 0 || rawTasks > 100) {
       setError("Completed tasks must be between 0 and 100.");
       setDone(null);
       return;
@@ -3706,12 +3430,15 @@ function ManualWorkLog({
         date: localDate(now), tasksCompleted: taskCount,
       });
       addTrackedSeconds(mins * 60);
+      setTitle(""); setMinsText(""); setTasksText("0");
       setDone(
         `Logged ${mins}m${taskCount ? ` + ${taskCount} task${taskCount === 1 ? "" : "s"}` : ""} → +${earned}m earned.`,
       );
     } catch (err) {
-      setError(String(err));
-      console.warn("[focuslock] manual work log saved for retry", err);
+      if (String(err).includes("Saved on this device for retry")) {
+        setDone("Saved on this PC. Your work will sync when connected.");
+        setTitle(""); setMinsText(""); setTasksText("0");
+      } else setError(String(err));
     } finally {
       setBusy(false);
     }
@@ -3723,7 +3450,7 @@ function ManualWorkLog({
           <p className="section-label">Manual log</p>
           <h2>Log work directly</h2>
         </div>
-        <p>Record offline work or study sessions directly to your credit balance.</p>
+        <p>Add work you completed away from the timer.</p>
       </div>
       <form className="manual-log-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         <div className="manual-log-fields">
@@ -6843,6 +6570,7 @@ function frogWakeLabel(hour: number): string {
 }
 
 function SettingsPage({
+  onWelcome, setupDisabled,
   dashboard,
   snapshot,
   status,
@@ -7016,6 +6744,9 @@ function SettingsPage({
       {section === "overview" ? <nav className="settings-destinations" aria-label="Settings">
         <button className="settings-destination" type="button" onClick={onOpenAccount}>
           <span><strong>Account &amp; devices</strong><small>Manage your account and signed-in devices</small></span><span className="settings-destination-arrow" aria-hidden="true">›</span>
+        </button>
+        <button className="settings-destination" type="button" onClick={onWelcome} disabled={setupDisabled}>
+          <span><strong>Windows setup</strong><small>{setupDisabled ? "Available after your current lock ends" : "Replay the introduction and plan a session"}</small></span><span className="settings-destination-arrow" aria-hidden="true">›</span>
         </button>
         <SettingsDestination section="connections" buttonRef={(node) => { destinationRefs.current.connections = node; }} title="Connections" detail={ticktick?.connection ? `TickTick connected (${ticktick.connection.userName || "Synced"}) and background auto-sync` : "Background auto-sync and TickTick"} onClick={() => navigateSettings("connections")} />
         <SettingsDestination section="routine" buttonRef={(node) => { destinationRefs.current.routine = node; }} title="Daily priority routine" detail={!DESKTOP_FROG_ENABLED ? "Eat the Frog is temporarily disabled on desktop" : frog?.state?.enabled ? `Eat the Frog on · ${clampFrogMinutes(frog.state.requiredMinutes)}m daily target` : frog?.state?.emergencyDisabled ? "Emergency exit used · disabled on this PC" : "Eat the Frog settings"} onClick={() => navigateSettings("routine")} />
@@ -7640,7 +7371,20 @@ function EmptyState({ title, body }: { title: string; body: string }) {
     </div>
   );
 }
-function DashboardSkeleton() {
+function DashboardSkeleton({ onRetry, syncing, error }: { onRetry: () => void; syncing: boolean; error?: string | null }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSlow(true), 8000);
+    return () => window.clearTimeout(timer);
+  }, []);
+  if (slow || error) return <section className="page narrow">
+    <h1>Still connecting</h1>
+    <p role="status">{error || "Your account data hasn’t arrived yet. Check your connection and try again."}</p>
+    <div className="dialog-actions">
+      <button className="secondary-button" onClick={() => window.location.reload()}>Reload app</button>
+      <button className="primary-button" disabled={syncing} onClick={onRetry}>{syncing ? "Syncing…" : "Retry sync"}</button>
+    </div>
+  </section>;
   return (
     <div className="page">
       <div className="skeleton sk-title" />
