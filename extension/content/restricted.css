@@ -149,10 +149,13 @@ html[data-focuslock-restricted="x"]:not([data-focuslock-route="auth"]) :is(
   [data-testid="inline_reply_offscreen"],
   [data-testid="placementTracking"],
   [data-testid="inlinePrompt"],
+  [data-bottom-bar],
   aside[aria-label*="Subscribe" i],
   nav[aria-label="Footer"],
   [aria-label="Timeline: Trending now"],
   [aria-label="Who to follow"],
+  [data-app-frame-nav] a[href]:not([href="/explore"]):not([href="/search"]):not([aria-label="X"]),
+  [data-app-frame-nav] button:not([aria-label*="Search" i]),
   header[role="banner"] nav > a:not([href="/explore"]):not([href="/search"]):not([data-testid="AppTabBar_Explore_Link"]),
   header[role="banner"] [data-testid="AppTabBar_Home_Link"],
   header[role="banner"] [data-testid="AppTabBar_Notifications_Link"],
@@ -171,30 +174,37 @@ html[data-focuslock-restricted="x"][data-focuslock-route="home-or-feed"] :is(
   [data-testid="primaryColumn"] [role="tablist"],
   [data-testid="primaryColumn"] [data-testid="tweetTextarea_0"],
   [data-testid="primaryColumn"]:not(:has(form[role="search"])),
-  [data-testid="sidebarColumn"]:not(:has(form[role="search"]))
+  main:not(:has([data-testid="primaryColumn"], [data-testid="sidebarColumn"], form[role="search"])),
+  main:not(:has([data-testid="primaryColumn"], [data-testid="sidebarColumn"])) :is([role="tablist"], article, [data-href*="/status/"]),
+  [data-testid="sidebarColumn"]:not(:has(form[role="search"])),
+  aside:not(:has([data-testid="sidebarColumn"], form[role="search"])),
+  aside:has(form[role="search"]) section:not(:has(form[role="search"]))
 ) {
   display: none !important;
 }
 
-html[data-focuslock-restricted="x"][data-focuslock-route="home-or-feed"] main[role="main"]:has([data-testid="primaryColumn"]:has(form[role="search"])) [data-testid="sidebarColumn"] {
+html[data-focuslock-restricted="x"][data-focuslock-route="home-or-feed"] main:has([data-testid="primaryColumn"]:has(form[role="search"])) [data-testid="sidebarColumn"],
+html[data-focuslock-restricted="x"][data-focuslock-route="home-or-feed"]:has(main:not(:has([data-testid="primaryColumn"], [data-testid="sidebarColumn"])):has(form[role="search"])) aside {
   display: none !important;
 }
 
 html[data-focuslock-restricted="x"][data-focuslock-route="home-or-feed"] [data-testid="primaryColumn"]:has(form[role="search"]),
-html[data-focuslock-restricted="x"][data-focuslock-route="home-or-feed"] [data-testid="sidebarColumn"]:has(form[role="search"]) {
+html[data-focuslock-restricted="x"][data-focuslock-route="home-or-feed"] [data-testid="sidebarColumn"]:has(form[role="search"]),
+html[data-focuslock-restricted="x"][data-focuslock-route="home-or-feed"] aside:has(form[role="search"]) {
+  display: flex !important;
   max-width: 640px !important;
   width: 100% !important;
   margin: 48px auto 0 !important;
   border: none !important;
 }
 
-html[data-focuslock-restricted="x"][data-focuslock-route="search"] [data-testid="sidebarColumn"],
-html[data-focuslock-restricted="x"][data-focuslock-route="status"] [data-testid="sidebarColumn"] {
+html[data-focuslock-restricted="x"][data-focuslock-route="search"] :is([data-testid="sidebarColumn"], aside),
+html[data-focuslock-restricted="x"][data-focuslock-route="status"] :is([data-testid="sidebarColumn"], aside) {
   display: none !important;
 }
 
-html[data-focuslock-restricted="x"][data-focuslock-route="search"] [data-testid="primaryColumn"],
-html[data-focuslock-restricted="x"][data-focuslock-route="status"] [data-testid="primaryColumn"] {
+html[data-focuslock-restricted="x"][data-focuslock-route="search"] :is([data-testid="primaryColumn"], main:not(:has([data-testid="primaryColumn"], [data-testid="sidebarColumn"]))),
+html[data-focuslock-restricted="x"][data-focuslock-route="status"] :is([data-testid="primaryColumn"], main:not(:has([data-testid="primaryColumn"], [data-testid="sidebarColumn"]))) {
   max-width: 720px !important;
   width: 100% !important;
   margin: 0 auto !important;
@@ -223,7 +233,10 @@ html[data-focuslock-restricted="x"]:is([data-focuslock-route="search"], [data-fo
 html[data-focuslock-restricted="x"][data-focuslock-route="search"] :is(
   [data-testid="primaryColumn"] [role="tablist"] a[href*="f=user"],
   [data-testid="primaryColumn"] [role="tablist"] a[href*="f=list"],
+  main [role="tablist"] a[href*="f=user"],
+  main [role="tablist"] a[href*="f=list"],
   article[data-testid="tweet"]:not([data-focuslock-x-video="1"]),
+  main article:not([data-focuslock-x-video="1"]):not(:has(article[data-focuslock-x-video="1"])),
   [data-focuslock-hidden="1"]
 ) {
   display: none !important;
@@ -231,12 +244,14 @@ html[data-focuslock-restricted="x"][data-focuslock-route="search"] :is(
 
 html[data-focuslock-restricted="x"][data-focuslock-route="status"] :is(
   [data-testid="primaryColumn"] [data-testid="cellInnerDiv"]:not([data-focuslock-x-focal-cell="1"]),
+  main [data-href*="/status/"]:not([data-focuslock-x-focal-cell="1"]):not(:has([data-focuslock-x-focal="1"])),
+  main article:not([data-focuslock-x-focal="1"]):not([data-focuslock-x-focal="1"] article),
   [data-focuslock-hidden="1"]
 ) {
   display: none !important;
 }
 
-html[data-focuslock-restricted="x"][data-focuslock-ai="on"][data-focuslock-route="search"] article[data-testid="tweet"]:not([data-focuslock-ai-item="allowed"]) {
+html[data-focuslock-restricted="x"][data-focuslock-ai="on"][data-focuslock-route="search"] :is(article[data-testid="tweet"], main article):not([data-focuslock-ai-item="allowed"]):not(:has(article[data-focuslock-ai-item="allowed"])) {
   display: none !important;
 }
 

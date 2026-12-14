@@ -181,10 +181,39 @@
     return items;
   }
 
+  function xPrimaryContainer() {
+    const legacy = document.querySelector('[data-testid="primaryColumn"]');
+    if (legacy) return legacy;
+    const modern = document.querySelector('main:not(:has([data-testid="sidebarColumn"]))');
+    return modern || document.querySelector('main');
+  }
+
+  function xSidebarContainer() {
+    return document.querySelector('[data-testid="sidebarColumn"]') || document.querySelector('aside');
+  }
+
+  function xTopLevelArticles(rootNode = document) {
+    const out = [];
+    for (const article of rootNode.querySelectorAll('article[data-testid="tweet"], article')) {
+      if (!article.parentElement?.closest('article')) out.push(article);
+    }
+    return out;
+  }
+
+  function xArticleTextAndAuthor(article) {
+    const text = (article.querySelector('[data-testid="tweetText"]')?.textContent
+      || article.querySelector('[lang]')?.textContent
+      || article.textContent || '').trim();
+    const user = (article.querySelector('[data-testid="User-Name"]')?.textContent
+      || article.querySelector('a[href^="/"]:not([href*="/status/"]):not([href="/"])')?.textContent
+      || '').trim();
+    return { text, user };
+  }
+
   function extractXSearchCandidates() {
     const items = [];
     const seen = new Set();
-    for (const article of document.querySelectorAll('article[data-testid="tweet"]')) {
+    for (const article of xTopLevelArticles(xPrimaryContainer() || document)) {
       if (article.getAttribute('data-focuslock-x-video') !== '1') continue;
       const links = [...article.querySelectorAll('a[href*="/status/"]')];
       let id = '';
@@ -193,8 +222,7 @@
         if (id) break;
       }
       if (!id || seen.has(id)) continue;
-      const text = article.querySelector('[data-testid="tweetText"]')?.textContent?.trim() || '';
-      const user = article.querySelector('[data-testid="User-Name"]')?.textContent?.trim() || '';
+      const { text, user } = xArticleTextAndAuthor(article);
       const title = text || (user ? `${user} video post` : `X video post ${id}`);
       seen.add(id);
       items.push({ id, title, description: user, node: article });
@@ -208,7 +236,7 @@
         item.node.setAttribute('data-focuslock-ai-item', 'allowed');
       } else if (state.searchRejectedIds.has(item.id)) {
         item.node.setAttribute('data-focuslock-ai-item', 'rejected');
-        const cell = item.node.closest('[data-testid="cellInnerDiv"]');
+        const cell = item.node.closest('[data-testid="cellInnerDiv"], [data-href*="/status/"]');
         removeDomElement(cell || item.node);
       } else {
         item.node.setAttribute('data-focuslock-ai-item', 'pending');
@@ -292,8 +320,7 @@
     if (site === 'x' && route.kind === 'status') {
       const focal = document.querySelector('article[data-focuslock-x-focal="1"]');
       if (!focal) return null;
-      const text = focal.querySelector('[data-testid="tweetText"]')?.textContent?.trim() || '';
-      const user = focal.querySelector('[data-testid="User-Name"]')?.textContent?.trim() || '';
+      const { text, user } = xArticleTextAndAuthor(focal);
       const title = text || (user ? `${user} video post` : `X post ${route.id}`);
       return { id: route.id, title, description: user };
     }
@@ -755,31 +782,33 @@
   }
 
   function hasXVideo(article) {
-    return Boolean(article?.querySelector('video, [data-testid="videoPlayer"], [data-testid="videoComponent"], [data-testid="playButton"]'));
+    return Boolean(article?.querySelector('video, [data-testid="videoPlayer"], [data-testid="videoComponent"], [data-testid="playButton"], [data-icon="icon-player-play"]'));
   }
 
   function topLevelXArticle(cell) {
-    const articles = cell.querySelectorAll('article[data-testid="tweet"]');
+    const articles = cell.querySelectorAll('article[data-testid="tweet"], article');
     for (const article of articles) {
-      if (!article.parentElement?.closest('article[data-testid="tweet"]')) return article;
+      if (!article.parentElement?.closest('article')) return article;
     }
     return null;
   }
 
   function cleanXHeader() {
-    const header = document.querySelector('header[role="banner"]');
-    if (!header) return;
-    const keepLinks = new Set(
-      header.querySelectorAll('a[href="/explore"], a[data-testid="AppTabBar_Explore_Link"], a[href="/search"], h1 a, a[aria-label="X"]'),
-    );
-    for (const item of [...header.querySelectorAll('nav a, nav button, a[data-testid="SideNav_NewTweet_Button"], [data-testid="SideNav_AccountSwitcher_Button"]')]) {
-      if (!keepLinks.has(item)) removeDomElement(item);
+    for (const navRoot of document.querySelectorAll('header[role="banner"], [data-app-frame-nav]')) {
+      const keepLinks = new Set(
+        navRoot.querySelectorAll('a[href="/explore"], a[data-testid="AppTabBar_Explore_Link"], a[href="/search"], h1 a, a[aria-label="X"]'),
+      );
+      for (const item of [...navRoot.querySelectorAll('nav a, nav button, a[href], button, a[data-testid="SideNav_NewTweet_Button"], [data-testid="SideNav_AccountSwitcher_Button"]')]) {
+        if (!keepLinks.has(item) && ![...keepLinks].some((keep) => item.contains(keep))) {
+          removeDomElement(item);
+        }
+      }
+      removeMatching('a[href="/i/grok"], button[aria-label*="Grok" i]', navRoot);
     }
-    removeMatching('a[href="/i/grok"], button[aria-label*="Grok" i]', header);
   }
 
   function cleanXSidebar(keepSearch) {
-    const sidebar = document.querySelector('[data-testid="sidebarColumn"]');
+    const sidebar = xSidebarContainer();
     if (!sidebar) return;
     const searchForm = keepSearch ? sidebar.querySelector('form[role="search"]') : null;
     if (!searchForm) {
@@ -817,6 +846,7 @@
       '[data-testid="DMDrawer"]',
       '[data-testid="GrokDrawer"]',
       '[data-testid="BottomBar"]',
+      '[data-bottom-bar]',
       '[data-testid="inline_reply_offscreen"]',
       '[data-testid="placementTracking"]',
       '[data-testid="inlinePrompt"]',
@@ -829,14 +859,17 @@
     ].join(', '));
     cleanXHeader();
 
+    const primary = xPrimaryContainer();
+
     if (route.kind === 'home-or-feed') {
       setHtmlAttr('data-focuslock-video-gate', null);
-      const primary = document.querySelector('[data-testid="primaryColumn"]');
       const primaryHasSearch = Boolean(primary?.querySelector('form[role="search"]'));
       if (primary) {
-        removeMatching('[aria-label^="Timeline:"], [role="tablist"]', primary);
+        removeMatching('[aria-label^="Timeline:"], [role="tablist"], [data-href*="/status/"]', primary);
         if (!primaryHasSearch) {
-          removeMatching('[data-testid="cellInnerDiv"], article[data-testid="tweet"]', primary);
+          removeMatching('[data-testid="cellInnerDiv"]', primary);
+          for (const article of xTopLevelArticles(primary)) removeDomElement(article);
+          for (const composeLink of primary.querySelectorAll('a[href="/compose/post"]')) removeDomElement(composeLink);
         }
         for (const textarea of primary.querySelectorAll('[data-testid="tweetTextarea_0"]')) {
           const box = textarea.closest('[data-testid="cellInnerDiv"]') || textarea.closest('div[aria-label]') || textarea.parentElement;
@@ -852,8 +885,11 @@
 
     if (route.kind === 'search') {
       setHtmlAttr('data-focuslock-video-gate', null);
-      removeMatching('[data-testid="primaryColumn"] [role="tablist"] a[href*="f=user"], [data-testid="primaryColumn"] [role="tablist"] a[href*="f=list"]');
-      for (const cell of [...document.querySelectorAll('[data-testid="primaryColumn"] [data-testid="cellInnerDiv"]')]) {
+      removeMatching('[role="tablist"] a[href*="f=user"], [role="tablist"] a[href*="f=list"]', primary || document);
+      const searchRoot = primary || document;
+      const handledRows = new Set();
+      for (const cell of [...searchRoot.querySelectorAll('[data-testid="cellInnerDiv"]')]) {
+        handledRows.add(cell);
         const article = topLevelXArticle(cell);
         if (!article) {
           if (cell.querySelector('[data-testid="UserCell"], [data-testid="trend"], [data-testid="inlinePrompt"], [data-testid="placementTracking"]')) {
@@ -870,6 +906,15 @@
         preserveVirtualCellOrder(cell);
         article.setAttribute('data-focuslock-x-video', '1');
       }
+      for (const article of xTopLevelArticles(searchRoot)) {
+        const wrapper = article.closest('[data-testid="cellInnerDiv"], [data-href*="/status/"]');
+        if (wrapper && handledRows.has(wrapper)) continue;
+        if (isPromotedXArticle(article) || !hasXVideo(article)) {
+          removeDomElement(wrapper || article);
+          continue;
+        }
+        article.setAttribute('data-focuslock-x-video', '1');
+      }
       stopStrayVideos('article[data-focuslock-x-video="1"]');
       if (state.aiTracking) {
         resetSearchSession(location.href);
@@ -879,42 +924,39 @@
     }
 
     if (route.kind === 'status') {
-      const cells = [...document.querySelectorAll('[data-testid="primaryColumn"] [data-testid="cellInnerDiv"]')];
+      const statusRoot = primary || document;
+      const legacyCells = [...statusRoot.querySelectorAll('[data-testid="cellInnerDiv"]')];
+      const topArticles = xTopLevelArticles(statusRoot);
       let focalArticle = null;
-      for (const cell of cells) {
-        const article = topLevelXArticle(cell);
-        if (!article) continue;
+      for (const article of topArticles) {
         const links = [...article.querySelectorAll('a[href*="/status/"]')];
-        const isFocal = links.some((a) => Restricted.xIdFromHref(a.getAttribute('href'), location.origin) === route.id && a.querySelector('time'));
+        const isFocal = links.some((a) => Restricted.xIdFromHref(a.getAttribute('href'), location.origin) === route.id
+          && (Boolean(a.querySelector('time')) || article.getAttribute('role') !== 'none'));
         if (isFocal) { focalArticle = article; break; }
       }
       if (!focalArticle) {
-        for (const cell of cells) {
-          const article = topLevelXArticle(cell);
-          if (!article) continue;
+        for (const article of topArticles) {
           if (article.getAttribute('tabindex') === '-1') { focalArticle = article; break; }
         }
       }
       if (!focalArticle) {
-        const matching = [];
-        for (const cell of cells) {
-          const article = topLevelXArticle(cell);
-          if (!article) continue;
-          if ([...article.querySelectorAll('a[href*="/status/"]')].some((a) => Restricted.xIdFromHref(a.getAttribute('href'), location.origin) === route.id)) {
-            matching.push(article);
-          }
-        }
+        const matching = topArticles.filter((article) => [...article.querySelectorAll('a[href*="/status/"]')]
+          .some((a) => Restricted.xIdFromHref(a.getAttribute('href'), location.origin) === route.id));
         if (matching.length === 1) focalArticle = matching[0];
       }
       if (focalArticle) {
-        const focalCell = focalArticle.closest('[data-testid="cellInnerDiv"]');
-        for (const cell of cells) {
-          if (cell === focalCell) {
-            focalArticle.setAttribute('data-focuslock-x-focal', '1');
-            cell.setAttribute('data-focuslock-x-focal-cell', '1');
-            preserveVirtualCellOrder(cell);
-          } else {
-            removeDomElement(cell);
+        const focalCell = focalArticle.closest('[data-testid="cellInnerDiv"], [data-href*="/status/"]') || focalArticle;
+        focalArticle.setAttribute('data-focuslock-x-focal', '1');
+        focalCell.setAttribute('data-focuslock-x-focal-cell', '1');
+        preserveVirtualCellOrder(focalCell);
+        for (const cell of legacyCells) {
+          if (cell !== focalCell) removeDomElement(cell);
+        }
+        for (const article of topArticles) {
+          if (article === focalArticle) continue;
+          const wrapper = article.closest('[data-testid="cellInnerDiv"], [data-href*="/status/"]') || article;
+          if (!wrapper.contains(focalArticle) && !focalArticle.contains(wrapper)) {
+            removeDomElement(wrapper);
           }
         }
         stopStrayVideos('article[data-focuslock-x-focal="1"]');

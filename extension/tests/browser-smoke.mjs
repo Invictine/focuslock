@@ -535,6 +535,102 @@ try {
   });
   await xPage.waitForFunction(() => document.querySelectorAll('#reply-cell').length === 1 && !document.documentElement.hasAttribute('data-focuslock-restricted'));
 
+  // Verify 2026 x-web layout (TanStack Start + Tailwind: no data-testid, <div data-app-frame-nav>, <main>, <aside>, <article>).
+  await worker.evaluate(async () => {
+    await FocusLockStore.update(state => {
+      state.cloudPolicy.state.creditBalanceSeconds = 0;
+      return state;
+    });
+    mem.state = await FocusLockStore.load();
+  });
+  await context.unroute('https://x.com/**');
+  await context.route('https://x.com/**', async route => {
+    const u = new URL(route.request().url());
+    const navHtml = `<div data-app-frame-nav="">
+      <a aria-label="X" href="/">X</a>
+      <a id="xw-home" href="/home">Home</a>
+      <a id="xw-explore" href="/explore">Explore</a>
+      <a id="xw-notif" href="/notifications">Notifications</a>
+      <a id="xw-grok" href="/i/grok">Grok</a>
+      <a id="xw-post" href="/compose/post">Post</a>
+    </div>`;
+    if (u.pathname === '/search') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'text/html',
+        body: `<!doctype html><html><body><div data-app-frame="">${navHtml}
+          <main>
+            <div role="tablist"><a href="/search?q=s">Top</a><a id="xw-people" href="/search?q=s&f=user">People</a></div>
+            <div id="xw-video-row" data-href="/alice/status/111222333444555666">
+              <article class="flex flex-col gap-1" role="none">
+                <a href="/alice/status/111222333444555666">link</a>
+                <div lang="en">Systems video</div>
+                <svg data-icon="icon-player-play"></svg>
+              </article>
+            </div>
+            <div id="xw-text-row" data-href="/bob/status/777888999000111222">
+              <article class="flex flex-col gap-1" role="none">
+                <a href="/bob/status/777888999000111222">link</a>
+                <div lang="en">Text only</div>
+              </article>
+            </div>
+          </main>
+          <aside id="xw-aside">Trends</aside>
+        </div></body></html>`,
+      });
+    }
+    if (u.pathname.includes('/status/987654321098765432')) {
+      return route.fulfill({
+        status: 200,
+        contentType: 'text/html',
+        body: `<!doctype html><html><body><div data-app-frame="">${navHtml}
+          <main>
+            <article id="xw-focal" class="flex flex-col gap-1"><a href="/alice/status/987654321098765432">link</a><video></video></article>
+            <div id="xw-reply-row" data-href="/carol/status/222333444555666777">
+              <article class="flex flex-col gap-1" role="none"><a href="/carol/status/222333444555666777">reply</a></article>
+            </div>
+          </main>
+          <aside id="xw-aside">Who to follow</aside>
+        </div></body></html>`,
+      });
+    }
+    return route.fulfill({
+      status: 200,
+      contentType: 'text/html',
+      body: `<!doctype html><html><body><div data-app-frame="">${navHtml}
+        <main id="xw-main">
+          <div role="tablist"><span>For you</span><span>Following</span></div>
+          <div id="xw-post-row" data-href="/alice/status/111222333444555666">
+            <article class="flex flex-col gap-1" role="none">For you feed tweet</article>
+          </div>
+        </main>
+        <aside id="xw-aside">
+          <section><form aria-label="Search" role="search"><input placeholder="Search"></form></section>
+          <section id="xw-news"><h2>Today's News</h2></section>
+          <section id="xw-trends"><h2>What's happening</h2></section>
+          <section id="xw-follow"><h2>Who to follow</h2></section>
+        </aside>
+      </div></body></html>`,
+    });
+  });
+
+  await xPage.goto('https://x.com/home');
+  await xPage.waitForFunction(() => document.documentElement.getAttribute('data-focuslock-restricted') === 'x');
+  await xPage.waitForFunction(() => document.querySelectorAll('#xw-home, #xw-notif, #xw-grok, #xw-post, #xw-post-row, #xw-news, #xw-trends, #xw-follow').length === 0);
+  assert.equal(await xPage.locator('aside form[role="search"] input').isVisible(), true, 'x-web Search stays usable on /home');
+  assert.equal(await xPage.locator('#xw-main').isHidden(), true, 'x-web <main> timeline column is hidden on /home');
+  assert.equal(await xPage.locator('#xw-explore').isVisible(), true, 'x-web Explore nav link remains reachable');
+
+  await xPage.goto('https://x.com/search?q=systems');
+  await xPage.waitForFunction(() => document.documentElement.getAttribute('data-focuslock-route') === 'search');
+  await xPage.waitForFunction(() => document.querySelectorAll('#xw-text-row, #xw-aside, #xw-people').length === 0);
+  assert.equal(await xPage.locator('#xw-video-row').isVisible(), true, 'x-web video search result remains visible');
+
+  await xPage.goto('https://x.com/alice/status/987654321098765432');
+  await xPage.waitForFunction(() => document.documentElement.getAttribute('data-focuslock-route') === 'status');
+  await xPage.waitForFunction(() => document.querySelectorAll('#xw-reply-row, #xw-aside').length === 0);
+  assert.equal(await xPage.locator('#xw-focal').isVisible(), true, 'x-web focal status post stays visible without replies');
+
   await ytPage.close();
   await xPage.close();
   await context.unroute('https://www.youtube.com/**');
