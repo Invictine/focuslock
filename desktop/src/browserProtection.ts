@@ -24,6 +24,16 @@ export function browserProtectionStatusLabel(status: any, signedIn: boolean): st
     const browser = status.browserProtection;
     if (browser.healthy) return `${browser.browser} · Connected`;
     if (browser.reason === "browser_unsupported") return "Supported browser unavailable";
+    if (browser.reason === "permission_all_urls") {
+      return browser.graceRemainingSeconds > 0
+        ? `All-sites permission needed · ${browser.graceRemainingSeconds}s`
+        : "All-sites permission needed";
+    }
+    if (browser.reason === "window_unattested") {
+      return browser.graceRemainingSeconds > 0
+        ? `Window unverified (Incognito?) · ${browser.graceRemainingSeconds}s`
+        : "Window unverified (Incognito?)";
+    }
     if (browser.graceRemainingSeconds > 0) return `Connection unavailable · ${browser.graceRemainingSeconds}s`;
     return "Connection unavailable";
   }

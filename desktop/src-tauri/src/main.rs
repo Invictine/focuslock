@@ -98,6 +98,9 @@ fn main() {
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 if window.label() == browser_warning::WINDOW_LABEL {
                     api.prevent_close();
+                    if let Some(runtime) = window.app_handle().try_state::<browser_warning::BrowserRepairRuntime>() {
+                        runtime.clear_closed();
+                    }
                     browser_warning::sync_window(window.app_handle(), None);
                     return;
                 }
@@ -163,6 +166,7 @@ fn main() {
             restricted_browsing::set_restricted_browsing,
             restricted_browsing::check_restricted_browsing,
             browser_warning::get_browser_repair_state,
+            browser_warning::dismiss_browser_repair_notice,
             tracking::set_blocked_targets,
             tracking::get_permanent_targets,
             tracking::add_permanent_targets,

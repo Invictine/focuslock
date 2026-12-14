@@ -123,6 +123,40 @@
   outline-offset: 2px;
 }
 
+.browser-repair-actions {
+  width: 100%;
+  display: flex;
+  gap: 8px;
+  margin-top: auto;
+}
+
+.browser-repair-actions .browser-repair-button {
+  flex: 1 1 auto;
+}
+
+.browser-repair-secondary {
+  min-height: 36px;
+  padding: 0 12px;
+  margin-top: 2px;
+  border: 1px solid var(--fl-outline-variant, #353235);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--fl-on-surface, #eee9e7);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.browser-repair-secondary:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.browser-repair-secondary:focus-visible {
+  outline: 2px solid var(--fl-on-surface, #eee9e7);
+  outline-offset: 2px;
+}
+
 .browser-repair-error {
   margin: 0;
   color: var(--fl-on-error-container, #ffdad6);

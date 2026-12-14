@@ -195,6 +195,30 @@ pub fn supported_browser(app_id: &str) -> bool {
     )
 }
 
+/// Diagnostic classification for a browser window's extension lease.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowHealth {
+    Healthy,
+    ExtensionMissing,
+    AllUrlsRequired,
+    WindowUnattested,
+}
+
+impl WindowHealth {
+    pub fn is_healthy(self) -> bool {
+        matches!(self, Self::Healthy)
+    }
+
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::Healthy => "healthy",
+            Self::ExtensionMissing => "extension_missing",
+            Self::AllUrlsRequired => "permission_all_urls",
+            Self::WindowUnattested => "window_unattested",
+        }
+    }
+}
+
 /// Read a recent lease and require an exact browser process, executable, and
 /// OS window handle match. Invalid, oversized, stale, or ambiguous lease files
 /// never grant browser health.
@@ -205,19 +229,32 @@ pub fn read_window_health(
     app_id: &str,
     now_ms: u64,
 ) -> bool {
+    diagnose_window_health(data_dir, hwnd, pid, app_id, now_ms).is_healthy()
+}
+
+/// Diagnose why a browser window passed or failed lease validation so repair
+/// notices and blockers can report the specific cause.
+pub fn diagnose_window_health(
+    data_dir: &Path,
+    hwnd: isize,
+    pid: u32,
+    app_id: &str,
+    now_ms: u64,
+) -> WindowHealth {
     use std::io::Read as _;
 
     if hwnd == 0 || pid == 0 || !supported_browser(app_id) {
-        return false;
+        return WindowHealth::ExtensionMissing;
     }
     let directory = data_dir.join("browser-leases");
     let Ok(entries) = fs::read_dir(directory) else {
-        return false;
+        return WindowHealth::ExtensionMissing;
     };
     type LeaseStamp = (Option<std::time::SystemTime>, u64, BrowserLease);
     static LEASE_CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, LeaseStamp>>> =
         std::sync::OnceLock::new();
     let cache = LEASE_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let mut diagnosis = WindowHealth::ExtensionMissing;
     for entry in entries.flatten().take(MAX_WINDOWS) {
         let Ok(metadata) = entry.metadata() else {
             continue;
@@ -262,21 +299,29 @@ pub fn read_window_health(
         let age = now_ms.checked_sub(lease.updated_at_ms);
         if lease.browser_pid == pid
             && lease.app_id.eq_ignore_ascii_case(app_id)
-            && lease.all_urls
-            && !lease.window_handles.is_empty()
-            && lease.window_handles.len() <= MAX_WINDOWS
             && age.is_some_and(|age| age <= LEASE_TTL_MS)
-            && lease
-                .window_handles
-                .iter()
-                .filter(|&&handle| handle == hwnd as i64)
-                .count()
-                == 1
         {
-            return true;
+            if !lease.all_urls {
+                if diagnosis == WindowHealth::ExtensionMissing {
+                    diagnosis = WindowHealth::AllUrlsRequired;
+                }
+                continue;
+            }
+            if !lease.window_handles.is_empty()
+                && lease.window_handles.len() <= MAX_WINDOWS
+                && lease
+                    .window_handles
+                    .iter()
+                    .filter(|&&handle| handle == hwnd as i64)
+                    .count()
+                    == 1
+            {
+                return WindowHealth::Healthy;
+            }
+            diagnosis = WindowHealth::WindowUnattested;
         }
     }
-    false
+    diagnosis
 }
 
 /// Register this executable as the user's native messaging host for supported
@@ -971,6 +1016,40 @@ mod tests {
             "chrome.exe",
             10_000
         ));
+    }
+
+    #[test]
+    fn diagnoses_specific_window_health_failure_reasons() {
+        let temp = tempdir().unwrap();
+        let dir = temp.path().join("browser-leases");
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(
+            diagnose_window_health(temp.path(), 44, 123, "chrome.exe", 10_000),
+            WindowHealth::ExtensionMissing
+        );
+        let path = dir.join("host-123.json");
+        fs::write(
+            &path,
+            serde_json::to_vec(&lease(123, "chrome.exe", 9_000, false, vec![44])).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            diagnose_window_health(temp.path(), 44, 123, "chrome.exe", 10_000),
+            WindowHealth::AllUrlsRequired
+        );
+        fs::write(
+            &path,
+            serde_json::to_vec(&lease(123, "chrome.exe", 9_500, true, vec![44])).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            diagnose_window_health(temp.path(), 44, 123, "chrome.exe", 10_000),
+            WindowHealth::Healthy
+        );
+        assert_eq!(
+            diagnose_window_health(temp.path(), 99, 123, "chrome.exe", 10_000),
+            WindowHealth::WindowUnattested
+        );
     }
 
     #[test]

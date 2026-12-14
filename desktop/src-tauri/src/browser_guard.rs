@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 pub const GRACE_MS: u64 = 60_000;
 pub const STARTUP_GRACE_MS: u64 = 4_000;
+pub const RECONNECT_BLOCK_GRACE_MS: u64 = 2_000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BrowserWindowSample {
@@ -17,6 +18,7 @@ pub struct BrowserWindowSample {
     pub app_id: String,
     pub browser: String,
     pub healthy: bool,
+    pub failure_reason: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -26,6 +28,8 @@ pub struct BrowserRepairState {
     pub app_id: String,
     pub grace_remaining_seconds: u64,
     pub reason: &'static str,
+    #[serde(default)]
+    pub closed: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -90,10 +94,17 @@ impl BrowserGuard {
                     if now_ms.saturating_sub(healthy_since) >= GRACE_MS {
                         self.pending.remove(&window.window_handle);
                     }
-                } else if let Some(healthy_since) = pending.healthy_since_ms.take() {
-                    // A short reconnect pauses the budget without refilling it.
-                    pending.started_at_ms += now_ms.saturating_sub(healthy_since);
-                    pending.was_healthy = true;
+                } else {
+                    if pending.reason != "browser_unsupported" {
+                        if let Some(reason) = window.failure_reason {
+                            pending.reason = reason;
+                        }
+                    }
+                    if let Some(healthy_since) = pending.healthy_since_ms.take() {
+                        // A short reconnect pauses the budget without refilling it.
+                        pending.started_at_ms += now_ms.saturating_sub(healthy_since);
+                        pending.was_healthy = true;
+                    }
                 }
                 continue;
             }
@@ -114,7 +125,7 @@ impl BrowserGuard {
                         reason: if is_unsupported_browser(&window.app_id) {
                             "browser_unsupported"
                         } else {
-                            "extension_missing"
+                            window.failure_reason.unwrap_or("extension_missing")
                         },
                         healthy_since_ms: None,
                         was_healthy,
@@ -143,6 +154,7 @@ impl BrowserGuard {
                     app_id: pending.app_id.clone(),
                     browser: pending.browser.clone(),
                     healthy: false,
+                    failure_reason: Some(pending.reason),
                 })
             })
             .collect();
@@ -187,8 +199,22 @@ impl BrowserGuard {
         if pending.reason == "browser_unsupported" {
             return Some("browser_unsupported");
         }
-        if pending.was_healthy || now_ms.saturating_sub(pending.started_at_ms) >= STARTUP_GRACE_MS {
-            return Some("browser_protection");
+        if pending.reason == "extension_missing" {
+            if pending.was_healthy
+                || now_ms.saturating_sub(pending.started_at_ms) >= STARTUP_GRACE_MS
+            {
+                return Some("browser_protection");
+            }
+            return None;
+        }
+        let elapsed = now_ms.saturating_sub(pending.started_at_ms);
+        let threshold = if pending.was_healthy {
+            RECONNECT_BLOCK_GRACE_MS
+        } else {
+            STARTUP_GRACE_MS
+        };
+        if elapsed >= threshold {
+            return Some(pending.reason);
         }
         None
     }
@@ -213,6 +239,7 @@ impl BrowserGuard {
                 .saturating_sub(now_ms.saturating_sub(pending.started_at_ms))
                 .div_ceil(1_000),
             reason: pending.reason,
+            closed: false,
         })
     }
 
@@ -272,6 +299,7 @@ mod tests {
             app_id: app_id.into(),
             browser: app_id.into(),
             healthy,
+            failure_reason: None,
         }
     }
 

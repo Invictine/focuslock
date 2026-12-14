@@ -29,6 +29,7 @@ impl NoticeVisibility {
 #[derive(Clone, Default)]
 pub struct BrowserRepairRuntime {
     state: Arc<Mutex<Option<BrowserRepairState>>>,
+    closed_notice: Arc<Mutex<Option<BrowserRepairState>>>,
     notice_visibility: Arc<Mutex<NoticeVisibility>>,
 }
 
@@ -39,8 +40,27 @@ impl BrowserRepairRuntime {
 
     pub fn set(&self, state: Option<BrowserRepairState>) {
         if let Ok(mut current) = self.state.lock() {
-            *current = state.clone();
+            *current = state;
         }
+    }
+
+    pub fn set_closed(&self, state: BrowserRepairState) {
+        if let Ok(mut closed) = self.closed_notice.lock() {
+            *closed = Some(state);
+        }
+    }
+
+    pub fn clear_closed(&self) {
+        if let Ok(mut closed) = self.closed_notice.lock() {
+            *closed = None;
+        }
+    }
+
+    pub fn has_closed(&self) -> bool {
+        self.closed_notice
+            .lock()
+            .map(|closed| closed.is_some())
+            .unwrap_or(false)
     }
 }
 
@@ -57,19 +77,37 @@ pub fn build_browser_warning_window(app: &AppHandle) -> tauri::Result<WebviewWin
         .build()
 }
 
+fn resolve_foreground_target(
+    foreground: Option<isize>,
+    warning_hwnd: Option<isize>,
+    latched_hwnd: Option<isize>,
+) -> Option<isize> {
+    let foreground = foreground?;
+    if warning_hwnd == Some(foreground) {
+        // Keep the notice usable while the user clicks or drags it.
+        return latched_hwnd;
+    }
+    Some(foreground)
+}
+
 /// Only the actual foreground HWND can present its warning. Owned Chrome
 /// menus have their own HWND; looking up their browser owner would cover them.
 pub fn foreground_target(app: &AppHandle) -> Option<isize> {
     #[cfg(windows)]
     {
-        let foreground = crate::windows_capture::foreground_window()?;
-        let warning = app.get_webview_window(WINDOW_LABEL)?.hwnd().ok()?;
-        if foreground == warning.0 as isize {
-            // Keep the notice usable while the user clicks or drags it.
-            let runtime = app.try_state::<BrowserRepairRuntime>()?;
-            return runtime.notice_visibility.lock().ok()?.visible_for;
-        }
-        Some(foreground)
+        let foreground = crate::windows_capture::foreground_window();
+        let warning_hwnd = app
+            .get_webview_window(WINDOW_LABEL)
+            .and_then(|window| window.hwnd().ok())
+            .map(|hwnd| hwnd.0 as isize);
+        let latched_hwnd = app.try_state::<BrowserRepairRuntime>().and_then(|runtime| {
+            runtime
+                .notice_visibility
+                .lock()
+                .ok()
+                .and_then(|visibility| visibility.visible_for)
+        });
+        resolve_foreground_target(foreground, warning_hwnd, latched_hwnd)
     }
     #[cfg(not(windows))]
     {
@@ -82,10 +120,12 @@ pub fn foreground_target(app: &AppHandle) -> Option<isize> {
 /// helper WebView2 only when an active warning must be displayed so healthy
 /// sessions keep zero helper-webview memory overhead.
 pub fn sync_window(app: &AppHandle, repair: Option<(isize, &BrowserRepairState)>) {
-    let visible = app
-        .try_state::<BrowserRepairRuntime>()
+    let runtime = app.try_state::<BrowserRepairRuntime>();
+    let live_visible = runtime
+        .as_ref()
         .and_then(|runtime| runtime.notice_visibility.lock().ok().map(|mut latch| latch.update(repair)))
         .unwrap_or_else(|| NoticeVisibility::default().update(repair));
+    let visible = live_visible || runtime.as_ref().is_some_and(|runtime| runtime.has_closed());
     let Some(window) = (if visible {
         app.get_webview_window(WINDOW_LABEL)
             .or_else(|| build_browser_warning_window(app).ok())
@@ -128,7 +168,16 @@ mod tests {
             app_id: "chrome.exe".into(),
             grace_remaining_seconds: seconds,
             reason,
+            closed: false,
         }
+    }
+
+    #[test]
+    fn foreground_target_works_before_lazy_warning_window_exists() {
+        assert_eq!(resolve_foreground_target(Some(42), None, None), Some(42));
+        assert_eq!(resolve_foreground_target(Some(99), Some(99), Some(42)), Some(42));
+        assert_eq!(resolve_foreground_target(Some(99), Some(99), None), None);
+        assert_eq!(resolve_foreground_target(None, None, Some(42)), None);
     }
 
     #[test]
@@ -175,6 +224,7 @@ mod tests {
             app_id: "chrome.exe".into(),
             browser: "Chrome".into(),
             healthy: false,
+            failure_reason: None,
         };
         let known = HashMap::from([(10, (100, "chrome.exe".into()))]);
         let mut guard = BrowserGuard::default();
@@ -203,6 +253,7 @@ mod tests {
             app_id: "chrome.exe".into(),
             browser: "Chrome".into(),
             healthy: false,
+            failure_reason: None,
         };
         let known = HashMap::from([(10, (100, "chrome.exe".into()))]);
         let mut guard = BrowserGuard::default();
@@ -219,9 +270,26 @@ mod tests {
 pub fn get_browser_repair_state(
     state: State<'_, BrowserRepairRuntime>,
 ) -> Result<Option<BrowserRepairState>, String> {
-    state
+    let live = state
         .state
         .lock()
         .map(|current| current.clone())
+        .map_err(|_| "Browser repair state is unavailable".to_string())?;
+    if live.is_some() {
+        return Ok(live);
+    }
+    state
+        .closed_notice
+        .lock()
+        .map(|closed| closed.clone())
         .map_err(|_| "Browser repair state is unavailable".into())
+}
+
+#[tauri::command]
+pub fn dismiss_browser_repair_notice(
+    app: AppHandle,
+    state: State<'_, BrowserRepairRuntime>,
+) {
+    state.clear_closed();
+    sync_window(&app, None);
 }

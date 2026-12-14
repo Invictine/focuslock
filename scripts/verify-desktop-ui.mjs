@@ -707,6 +707,21 @@ try {
     await scenario.page.screenshot({ path: path.join(out, "desktop-ui-browser-unsupported-360x220.png"), fullPage: false });
     await scenario.context.close();
   }
+  {
+    const scenario = await openPage({ repair: { browser: "Google Chrome", appId: "chrome.exe", graceRemainingSeconds: 0, reason: "window_unattested", closed: true } }, "#/browser-repair");
+    await scenario.page.getByRole("heading", { name: "FocusLock closed Google Chrome" }).waitFor();
+    await scenario.page.setViewportSize({ width: 360, height: 220 });
+    for (const locator of [
+      scenario.page.getByRole("heading", { name: "FocusLock closed Google Chrome" }),
+      scenario.page.locator(".browser-repair-copy"),
+      scenario.page.getByRole("button", { name: "Open extension settings" }),
+      scenario.page.getByRole("button", { name: "Dismiss" }),
+    ]) await assertInsideViewport(scenario.page, locator, "Browser closed notice");
+    await scenario.page.screenshot({ path: path.join(out, "desktop-ui-browser-closed-360x220.png"), fullPage: false });
+    await scenario.page.getByRole("button", { name: "Dismiss" }).click();
+    assert.ok(await scenario.page.evaluate(() => window.__calls.some(x => x.command === "dismiss_browser_repair_notice")), "Dismiss reaches native fixture");
+    await scenario.context.close();
+  }
 
   // Signed-out and signed-in auth route states through the real App component.
   {

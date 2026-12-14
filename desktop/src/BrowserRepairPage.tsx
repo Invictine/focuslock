@@ -7,8 +7,28 @@ type BrowserRepairState = {
   browser: string;
   appId: string;
   graceRemainingSeconds: number;
-  reason: "extension_missing" | "browser_unsupported" | string;
+  reason: "extension_missing" | "permission_all_urls" | "window_unattested" | "browser_unsupported" | string;
+  closed?: boolean;
 };
+
+function repairReasonCopy(name: string, repair: BrowserRepairState): string {
+  if (repair.reason === "browser_unsupported") {
+    return `${name} is not supported for website boundaries. Switch to Chrome, Edge, Brave, Vivaldi, Opera, or Arc.`;
+  }
+  if (repair.reason === "permission_all_urls") {
+    return repair.closed
+      ? `The FocusLock extension in ${name} did not have access to all websites.`
+      : `Grant FocusLock access to all websites in ${name} extension settings.`;
+  }
+  if (repair.reason === "window_unattested") {
+    return repair.closed
+      ? `${name} had an unverified window (such as Incognito without Incognito access enabled).`
+      : `Allow FocusLock in Incognito or check that this ${name} window is protected.`;
+  }
+  return repair.closed
+    ? `The FocusLock extension was disabled, missing, or disconnected in this ${name} profile.`
+    : `Enable FocusLock in this ${name} profile with access to all websites. Incognito access is optional.`;
+}
 
 function browserName(state: BrowserRepairState): string {
   const appId = `${state.appId} ${state.browser}`.toLowerCase();
@@ -92,8 +112,19 @@ export default function BrowserRepairPage() {
     });
   };
 
+  const dismissNotice = async () => {
+    setActionError(null);
+    try {
+      await invoke("dismiss_browser_repair_notice");
+      setRepair(null);
+    } catch (error) {
+      setActionError(String(error));
+    }
+  };
+
   const name = repair ? browserName(repair) : "your browser";
   const unsupported = repair?.reason === "browser_unsupported";
+  const closed = Boolean(repair?.closed);
   const seconds = Math.max(0, Math.ceil(repair?.graceRemainingSeconds ?? 0));
 
   // The native monitor hides the notice on recovery. Leave its webview empty
@@ -109,21 +140,40 @@ export default function BrowserRepairPage() {
         </header>
         {repair ? (
           <>
-            <h1>{unsupported ? "Use a supported browser" : "Reconnect FocusLock"}</h1>
+            <h1>
+              {closed
+                ? `FocusLock closed ${name}`
+                : unsupported
+                  ? "Use a supported browser"
+                  : "Reconnect FocusLock"}
+            </h1>
             <p className="browser-repair-copy" aria-live="polite">
-              {unsupported
-                ? `${name} is not supported for website boundaries. Switch to Chrome, Edge, Brave, Vivaldi, Opera, or Arc.`
-                : `Enable FocusLock in this ${name} profile with access to all websites. Incognito access is optional.`}
+              {repairReasonCopy(name, repair)}
             </p>
-            <div className="browser-repair-countdown" role="timer" aria-label={`${seconds} seconds until ${name} closes`}>
-              <strong>{seconds}<small>s</small></strong>
-              <span>{name} may close if the connection stays unavailable</span>
-            </div>
+            {!closed && (
+              <div className="browser-repair-countdown" role="timer" aria-label={`${seconds} seconds until ${name} closes`}>
+                <strong>{seconds}<small>s</small></strong>
+                <span>{name} may close if the connection stays unavailable</span>
+              </div>
+            )}
             {actionError && <p className="browser-repair-error" role="alert">{actionError}</p>}
-            {!unsupported && (
-              <button className="browser-repair-button" type="button" onClick={openSettings} disabled={openingSettings}>
-                {openingSettings ? "Opening extensions…" : "Open extension settings"}
-              </button>
+            {closed ? (
+              <div className="browser-repair-actions">
+                {!unsupported && (
+                  <button className="browser-repair-button" type="button" onClick={openSettings} disabled={openingSettings}>
+                    {openingSettings ? "Opening extensions…" : "Open extension settings"}
+                  </button>
+                )}
+                <button className="browser-repair-secondary" type="button" onClick={dismissNotice}>
+                  Dismiss
+                </button>
+              </div>
+            ) : (
+              !unsupported && (
+                <button className="browser-repair-button" type="button" onClick={openSettings} disabled={openingSettings}>
+                  {openingSettings ? "Opening extensions…" : "Open extension settings"}
+                </button>
+              )
             )}
           </>
         ) : loadFailed ? (

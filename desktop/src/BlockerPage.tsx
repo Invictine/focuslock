@@ -334,8 +334,21 @@ export default function BlockerPage() {
     );
   }
 
-  if (reason === "browser_protection" || reason === "browser_unsupported") {
+  if (
+    reason === "browser_protection"
+    || reason === "permission_all_urls"
+    || reason === "window_unattested"
+    || reason === "browser_unsupported"
+  ) {
     const unsupported = reason === "browser_unsupported";
+    const browserLabel = target || "your browser";
+    const copy = unsupported
+      ? `${target || "This browser"} is not supported for FocusLock website protection. Switch to Chrome, Edge, Brave, Vivaldi, Opera, or Arc.`
+      : reason === "permission_all_urls"
+        ? `The FocusLock extension in ${browserLabel} needs permission to access all websites before you can continue browsing.`
+        : reason === "window_unattested"
+          ? `FocusLock could not verify this ${browserLabel} window (for example, an Incognito window without Allow in Incognito enabled).`
+          : `Website protection is paused in ${browserLabel}. Re-enable the FocusLock extension with access to all websites to keep browsing.`;
     return (
       <main className="blocker-page" role="dialog" aria-modal="true" aria-labelledby="blocker-title">
         <section className="blocker-card" ref={cardRef} tabIndex={-1}>
@@ -345,11 +358,7 @@ export default function BlockerPage() {
           <h1 id="blocker-title">
             {unsupported ? "Use a supported browser" : "Reconnect FocusLock"}
           </h1>
-          <p className="blocker-copy">
-            {unsupported
-              ? `${target || "This browser"} is not supported for FocusLock website protection. Switch to Chrome, Edge, Brave, Vivaldi, Opera, or Arc.`
-              : `Website protection is paused in ${target || "your browser"}. Re-enable the FocusLock extension with access to all websites to keep browsing.`}
-          </p>
+          <p className="blocker-copy">{copy}</p>
           {actionError && (
             <p className="blocker-error" role="alert">
               {actionError}

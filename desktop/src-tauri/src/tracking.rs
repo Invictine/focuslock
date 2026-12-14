@@ -1199,6 +1199,7 @@ pub async fn open_browser_extension_settings(
     let launch_locks = state.browser_launch_locks.clone();
     let launch_cooldown = state.browser_launch_cooldown_until_ms.clone();
     launch_locks.fetch_add(1, Ordering::SeqCst);
+    repair.clear_closed();
     if let Some(blocker) = app.try_state::<BlockerRuntime>() {
         if matches!(
             blocker.state().reason.as_deref(),
@@ -1450,9 +1451,11 @@ fn update_browser_repair_guard(
         match get_browser_windows() {
             Ok(windows) => for window in windows {
                 known_windows.insert(window.window_handle, (window.process_id, window.app_id.clone()));
+                let health = crate::browser_bridge::diagnose_window_health(
+                    lease_dir, window.window_handle, window.process_id, &window.app_id, wall_now);
                 samples.insert(window.window_handle, BrowserWindowSample {
-                    healthy: crate::browser_bridge::read_window_health(
-                        lease_dir, window.window_handle, window.process_id, &window.app_id, wall_now),
+                    healthy: health.is_healthy(),
+                    failure_reason: (!health.is_healthy()).then(|| health.reason()),
                     window_handle: window.window_handle,
                     process_id: window.process_id,
                     app_id: window.app_id,
@@ -1461,6 +1464,8 @@ fn update_browser_repair_guard(
             },
             Err(error) => scan_error = Some(error),
         }
+    } else if let Some(runtime) = runtime {
+        runtime.clear_closed();
     }
     // Recheck already-pending handles even when a window is minimized or
     // has lost foreground. Invalid/reused handles are omitted and the policy
@@ -1480,10 +1485,12 @@ fn update_browser_repair_guard(
                 if !identity.visible && guard.is_recovering(hwnd) {
                     continue;
                 }
+                let health = crate::browser_bridge::diagnose_window_health(
+                    lease_dir, hwnd, identity.process_id, &identity.app_id, wall_now,
+                );
                 samples.insert(hwnd, BrowserWindowSample {
-                    healthy: crate::browser_bridge::read_window_health(
-                        lease_dir, hwnd, identity.process_id, &identity.app_id, wall_now,
-                    ),
+                    healthy: health.is_healthy(),
+                    failure_reason: (!health.is_healthy()).then(|| health.reason()),
                     window_handle: hwnd,
                     process_id: identity.process_id,
                     app_id: identity.app_id,
@@ -1505,6 +1512,7 @@ fn update_browser_repair_guard(
     }
     crate::browser_warning::sync_window(app, foreground_repair.as_ref().map(|(hwnd, state)| (*hwnd, state)));
 
+    let mut closed_any = false;
     for window in due {
         // A settings click or disabled switch may arrive while the
         // sample was being collected. Recheck before sending a close request.
@@ -1516,17 +1524,34 @@ fn update_browser_repair_guard(
                 lease_dir, window.window_handle, window.process_id, &window.app_id, now_ms()) {
             continue;
         }
-        if let Err(error) = request_browser_window_close(
+        match request_browser_window_close(
             window.window_handle,
             window.process_id,
             &window.app_id,
         ) {
-            if let Ok(mut last) = last_error.lock() {
-                *last = Some(error);
+            Ok(()) => {
+                if let Some(runtime) = runtime {
+                    runtime.set_closed(crate::browser_guard::BrowserRepairState {
+                        browser: window.browser.clone(),
+                        app_id: window.app_id.clone(),
+                        grace_remaining_seconds: 0,
+                        reason: window.failure_reason.unwrap_or("extension_missing"),
+                        closed: true,
+                    });
+                    closed_any = true;
+                }
+            }
+            Err(error) => {
+                if let Ok(mut last) = last_error.lock() {
+                    *last = Some(error);
+                }
             }
         }
         // A race with the checker switch or a healthy lease must not renew grace.
         guard.record_close_attempt(window.window_handle, guard_now);
+    }
+    if closed_any {
+        crate::browser_warning::sync_window(app, foreground_repair.as_ref().map(|(hwnd, state)| (*hwnd, state)));
     }
     scan
 }
@@ -1666,6 +1691,7 @@ mod tests {
             app_id: "chrome.exe".into(),
             browser: "Google Chrome".into(),
             healthy: true,
+            failure_reason: None,
         };
         let mut known = HashMap::from([(42_isize, (900_u32, "chrome.exe".to_string()))]);
         guard.update(true, &[healthy], &known, 0);
@@ -1676,6 +1702,7 @@ mod tests {
             app_id: "chrome.exe".into(),
             browser: "Google Chrome".into(),
             healthy: false,
+            failure_reason: Some("extension_missing"),
         };
         known.insert(42, (900, "chrome.exe".to_string()));
         guard.update(true, &[disabled], &known, 1_000);
