@@ -24,6 +24,7 @@ let mem = {
   lastDiskFlushAt: 0,
   lastCursorKey: '',
   lastCursorSaveAt: 0,
+  lastRestrictedReload: new Map(), // tabId -> timestamp of last recovery reload
 };
 let syncInFlight = null;
 let stateLoading = null;
@@ -78,7 +79,19 @@ async function getAiTopicPolicy(forceRefresh = false) {
     return { checkedAt: nowMs(), policy: null, error: '' };
   }
   try {
-    const status = await chrome.runtime.sendNativeMessage('com.focuslock.browser', { type: 'restricted-status', version: 1 });
+    const req = chrome.runtime.sendNativeMessage('com.focuslock.browser', { type: 'restricted-status', version: 1 });
+    let status;
+    if (typeof setTimeout === 'function') {
+      let timeoutId;
+      status = await Promise.race([
+        req,
+        new Promise((_, reject) => {
+          timeoutId = setTimeout(() => reject(new Error('Restricted browsing status check timed out')), 1500);
+        }),
+      ]).finally(() => { if (typeof clearTimeout === 'function') clearTimeout(timeoutId); });
+    } else {
+      status = await req;
+    }
     if (status?.ok === true) {
       const normalized = Restricted?.normalizePolicy?.(status.restrictedBrowsing) || null;
       if (aiPolicyCache.policy?.revision !== normalized?.revision) aiReviewCache.clear();
@@ -368,7 +381,7 @@ async function recheckWebsites() {
   const tabs = await chrome.tabs.query({});
   const currentState = await ensureState();
   await Promise.allSettled(tabs.filter(tab => tab.id >= 0).map(async tab => {
-    if (/^https?:/.test(tab.url || '')) return enforceTab(tab.id, tab.url);
+    if (/^https?:/.test(tab.url || '')) return enforceTab(tab.id, tab.url, tab.status === 'complete');
     if (!(tab.url || '').startsWith(chrome.runtime.getURL('blocked/blocked.html'))) return;
     const page = new URL(tab.url);
     const mode = page.searchParams.get('mode') || '';
@@ -1049,7 +1062,7 @@ function setActive(url, tabId, focused = mem.focused) {
   });
 }
 
-async function enforceTab(tabId, url) {
+async function enforceTab(tabId, url, recoverIfUnmounted = false) {
   if (!url) return;
   let state = await ensureState();
   let v = verdictFor(url, state, nowMs());
@@ -1064,8 +1077,19 @@ async function enforceTab(tabId, url) {
   if (!v.blocked || restrictedSite) {
     mem.lastEnforced.set(tabId, url);
     if (tabId >= 0 && Restricted?.siteForUrl?.(url)) {
-      try { Promise.resolve(chrome.tabs.sendMessage?.(tabId, { type: 'focuslockStateChanged' })).catch(() => {}); }
-      catch (_) { /* tab may not have content script mounted yet */ }
+      const recoverUnmountedTab = () => {
+        // Reload only already-completed tabs (e.g., pre-existing tabs whose content script was invalidated by an extension reload).
+        if (!recoverIfUnmounted || !v.blocked || !restrictedSite || !chrome.tabs?.reload) return;
+        const lastReload = mem.lastRestrictedReload.get(tabId) || 0;
+        if (nowMs() - lastReload < 4000) return;
+        mem.lastRestrictedReload.set(tabId, nowMs());
+        try { Promise.resolve(chrome.tabs.reload(tabId)).catch(() => {}); } catch (_) { /* ignore */ }
+      };
+      try {
+        Promise.resolve(chrome.tabs.sendMessage?.(tabId, { type: 'focuslockStateChanged' })).catch(recoverUnmountedTab);
+      } catch (_) {
+        recoverUnmountedTab();
+      }
     }
     return;
   }
@@ -1112,7 +1136,7 @@ chrome.tabs.onActivated.addListener(async (info) => {
     if (tab.windowId == null || windowInfo.id === tab.windowId) {
       await setActive(tab.url || '', info.tabId, Boolean(windowInfo.focused));
     }
-    await enforceTab(info.tabId, tab.url || '');
+    await enforceTab(info.tabId, tab.url || '', tab.status === 'complete');
   } catch (e) { /* ignore */ }
 });
 
@@ -1133,6 +1157,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
 chrome.tabs.onRemoved.addListener((tabId) => {
   mem.lastEnforced.delete(tabId);
   mem.lastAttempt.delete(tabId);
+  mem.lastRestrictedReload.delete(tabId);
 });
 
 chrome.windows.onFocusChanged.addListener(async (winId) => {
@@ -1520,6 +1545,7 @@ chrome.runtime.onInstalled.addListener(async () => {
   await chrome.alarms.create('focuslock-maint', { periodInMinutes: 1 });
   await chrome.alarms.create('focuslock-sync', { periodInMinutes: 4 * 60 });
   updateBadge(mem.state);
+  await recheckWebsites();
   await syncCloud('installed');
 });
 
@@ -1529,6 +1555,7 @@ chrome.runtime.onStartup.addListener(async () => {
   await chrome.alarms.create('focuslock-maint', { periodInMinutes: 1 });
   await chrome.alarms.create('focuslock-sync', { periodInMinutes: 4 * 60 });
   updateBadge(mem.state);
+  await recheckWebsites();
   await syncCloud('startup');
 });
 

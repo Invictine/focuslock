@@ -1613,7 +1613,7 @@
     await S.update((st) => {
       st.permanentSites = Array.isArray(st.permanentSites) ? st.permanentSites : [];
       if (st.permanentSites.includes(domain)) { outcome = 'duplicate'; return st; }
-      st.permanentSites.push(domain);
+      st.permanentSites = [...st.permanentSites, domain];
       return st;
     });
     void Promise.resolve(chrome.runtime.sendMessage({ type: 'permanentSiteAdded', domain })).catch(() => {});

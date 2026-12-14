@@ -8,6 +8,7 @@
   let inFlight = false;
   let queued = false;
   let watch = false;
+  let needsRetry = false;
   let wasRestricted = false;
   let wasFilterOnly = false;
   let timer;
@@ -27,6 +28,7 @@
       return;
     }
     inFlight = true;
+    needsRetry = false;
     let retryMs = 5000;
     try {
       const url = location.href;
@@ -36,6 +38,7 @@
       const v = await chrome.runtime.sendMessage({ type: 'verdict', url });
       if (!v || v.ok === false) {
         // Never fail open and disable active DOM restrictions on a transient IPC error.
+        needsRetry = Boolean(chrome.runtime?.id);
         retryMs = 300;
         return;
       }
@@ -102,7 +105,7 @@
         }
       }
     } catch (_) {
-      /* extension context invalidated */
+      needsRetry = Boolean(chrome.runtime?.id);
       retryMs = 500;
     } finally {
       inFlight = false;
@@ -110,7 +113,7 @@
       if (queued) {
         queued = false;
         void check();
-      } else if ((watch || wasRestricted) && document.visibilityState === 'visible') {
+      } else if ((watch || wasRestricted || needsRetry) && document.visibilityState === 'visible') {
         timer = setTimeout(check, retryMs);
       }
     }
