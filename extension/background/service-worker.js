@@ -1075,15 +1075,19 @@ async function enforceTab(tabId, url, recoverIfUnmounted = false) {
     v = verdictFor(url, state, nowMs());
   }
   const restrictedSite = restrictedSiteForVerdict(url, v, state);
+  const site = Restricted?.siteForUrl?.(url) || '';
+  const hasYoutubeFilter = site === 'youtube' && youtubeFilterForState(state).rules.some(rule => rule.enabled);
+  const needsContentGuard = Boolean((v.blocked && restrictedSite) || hasYoutubeFilter);
   if (!v.blocked || restrictedSite) {
     mem.lastEnforced.set(tabId, url);
-    if (tabId >= 0 && Restricted?.siteForUrl?.(url)) {
+    if (tabId >= 0 && site) {
       const recoverUnmountedTab = async (err) => {
         // Reload only pre-existing completed tabs whose content script is missing
         // (never abort a tab whose content script disconnected mid-navigation).
         const msg = String(err?.message || '');
         if (!/receiving end does not exist|could not establish connection/i.test(msg)) return;
-        if (!recoverIfUnmounted || !v.blocked || !restrictedSite || !chrome.tabs?.reload) return;
+        if (needsContentGuard) mem.lastEnforced.delete(tabId);
+        if (!recoverIfUnmounted || !needsContentGuard || !chrome.tabs?.reload) return;
         const lastReload = mem.lastRestrictedReload.get(tabId) || 0;
         if (nowMs() - lastReload < 4000) return;
         if (typeof chrome.tabs?.get === 'function') {
@@ -1132,9 +1136,9 @@ async function enforceTab(tabId, url, recoverIfUnmounted = false) {
 // when the tab's URL actually changed since the last verdict for that tab.
 // webNavigation.onBeforeNavigate stays the primary point and always enforces,
 // so re-navigating to the same URL is still re-checked (no bypass).
-async function enforceTabIfChanged(tabId, url) {
+async function enforceTabIfChanged(tabId, url, recoverIfUnmounted = false) {
   if (!url || mem.lastEnforced.get(tabId) === url) return;
-  await enforceTab(tabId, url);
+  await enforceTab(tabId, url, recoverIfUnmounted);
 }
 
 // ---------- events ----------
@@ -1160,7 +1164,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
     }
     await enforceTabIfChanged(tabId, change.url);
   } else if (nextUrl && (change.url || change.status === 'complete')) {
-    await enforceTabIfChanged(tabId, nextUrl);
+    await enforceTabIfChanged(tabId, nextUrl, change.status === 'complete' && !tab.discarded);
   }
 });
 

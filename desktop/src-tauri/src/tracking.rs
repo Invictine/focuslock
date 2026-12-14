@@ -15,7 +15,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         Arc, Mutex, OnceLock,
     },
     thread::{self, JoinHandle},
@@ -555,6 +555,8 @@ impl Default for BrowserProtectionScan {
 
 pub struct TrackerRuntime {
     browser_repair_resets: Arc<Mutex<Vec<String>>>,
+    browser_launch_locks: Arc<AtomicUsize>,
+    browser_launch_cooldown_until_ms: Arc<AtomicU64>,
     browser_paths: Arc<Mutex<HashMap<String, String>>>,
     browser_protection: Arc<Mutex<BrowserProtectionScan>>,
     running: Arc<AtomicBool>,
@@ -589,6 +591,8 @@ impl TrackerRuntime {
         ));
         Ok(Self {
             browser_repair_resets: Arc::new(Mutex::new(Vec::new())),
+            browser_launch_locks: Arc::new(AtomicUsize::new(0)),
+            browser_launch_cooldown_until_ms: Arc::new(AtomicU64::new(0)),
             browser_paths: Arc::new(Mutex::new(HashMap::new())),
             browser_protection: Arc::new(Mutex::new(BrowserProtectionScan::default())),
             running: Arc::new(AtomicBool::new(false)),
@@ -615,6 +619,8 @@ impl TrackerRuntime {
         let matcher = self.matcher.clone();
         let browser_protection = self.browser_protection.clone();
         let browser_repair_resets = self.browser_repair_resets.clone();
+        let browser_launch_locks = self.browser_launch_locks.clone();
+        let browser_launch_cooldown_until_ms = self.browser_launch_cooldown_until_ms.clone();
         let browser_paths = self.browser_paths.clone();
         let repair_runtime = app.try_state::<BrowserRepairRuntime>().map(|state| state.inner().clone());
         let worker = thread::Builder::new()
@@ -668,6 +674,9 @@ impl TrackerRuntime {
                     match foreground {
                         Ok(Some(captured)) => {
                             consecutive_capture_errors = 0;
+                            let guard_now = guard_started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+                            let launching_extension_settings = browser_launch_locks.load(Ordering::SeqCst) > 0
+                                || now_ms() < browser_launch_cooldown_until_ms.load(Ordering::SeqCst);
                             // Explicit app blocks keep precedence (including Frog and permanent).
                             let blocked_match = matcher.match_target(&captured).or_else(|| {
                                 let policy = store.lock().ok().map(|s| s.frog_policy.clone())?;
@@ -676,6 +685,14 @@ impl TrackerRuntime {
                                     kind: if captured.browser_domain.is_some() { "domain" } else { "app" },
                                     reason: "frog".into(),
                                 })
+                            }).or_else(|| {
+                                browser_protection_match(
+                                    protection_required,
+                                    &guard,
+                                    &captured,
+                                    guard_now,
+                                    launching_extension_settings,
+                                )
                             });
                             let observation = ActivityObservation {
                                 captured_at_ms: now_ms(),
@@ -1146,8 +1163,22 @@ pub fn set_browser_protection_enabled(
     Ok(enabled)
 }
 
+struct BrowserLaunchLockGuard {
+    locks: Arc<AtomicUsize>,
+    cooldown_until_ms: Arc<AtomicU64>,
+}
+
+impl Drop for BrowserLaunchLockGuard {
+    fn drop(&mut self) {
+        self.cooldown_until_ms
+            .store(now_ms().saturating_add(1_500), Ordering::SeqCst);
+        self.locks.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 #[tauri::command]
 pub async fn open_browser_extension_settings(
+    app: AppHandle,
     app_id: Option<String>,
     repair: State<'_, BrowserRepairRuntime>,
     state: State<'_, TrackerRuntime>,
@@ -1165,9 +1196,24 @@ pub async fn open_browser_extension_settings(
     }
     let browser_paths = state.browser_paths.clone();
     let repair_resets = state.browser_repair_resets.clone();
+    let launch_locks = state.browser_launch_locks.clone();
+    let launch_cooldown = state.browser_launch_cooldown_until_ms.clone();
+    launch_locks.fetch_add(1, Ordering::SeqCst);
+    if let Some(blocker) = app.try_state::<BlockerRuntime>() {
+        if matches!(
+            blocker.state().reason.as_deref(),
+            Some("browser_protection" | "browser_unsupported")
+        ) {
+            blocker.hide(&app);
+        }
+    }
     // Window discovery and browser startup can take several seconds. Keep the
     // webview responsive while the launcher waits for its dedicated window.
     tauri::async_runtime::spawn_blocking(move || {
+        let _guard = BrowserLaunchLockGuard {
+            locks: launch_locks,
+            cooldown_until_ms: launch_cooldown,
+        };
         let observed = get_running_windows().unwrap_or_default().into_iter()
             .find(|window| window.app_id.eq_ignore_ascii_case(&target))
             .and_then(|window| window.executable_path)
@@ -1359,6 +1405,29 @@ fn persist_store(path: &Path, store: &TrackingStore) -> Result<(), String> {
     })();
     if result.is_err() { let _ = fs::remove_file(&temporary); }
     result.map_err(|e| format!("Could not save tracking data: {e}"))
+}
+
+fn browser_protection_match(
+    protection_required: bool,
+    guard: &BrowserGuard,
+    captured: &CapturedWindow,
+    guard_now: u64,
+    launching_extension_settings: bool,
+) -> Option<BlockedMatch> {
+    if !protection_required || launching_extension_settings || captured.is_extension_settings_page {
+        return None;
+    }
+    let reason = guard.should_block_window(
+        captured.window_handle,
+        captured.process_id,
+        &captured.app_id,
+        guard_now,
+    )?;
+    Some(BlockedMatch {
+        target: captured.app_name.clone(),
+        kind: "browser",
+        reason: reason.into(),
+    })
 }
 
 fn update_browser_repair_guard(
@@ -1584,7 +1653,53 @@ mod tests {
             executable_path: None,
             window_title: String::new(),
             browser_domain: domain.map(str::to_string),
+            is_extension_settings_page: false,
         }
+    }
+
+    #[test]
+    fn unattested_browser_blocks_non_extensions_pages_but_allows_extensions_settings() {
+        let mut guard = BrowserGuard::default();
+        let healthy = BrowserWindowSample {
+            window_handle: 42,
+            process_id: 900,
+            app_id: "chrome.exe".into(),
+            browser: "Google Chrome".into(),
+            healthy: true,
+        };
+        let mut known = HashMap::from([(42_isize, (900_u32, "chrome.exe".to_string()))]);
+        guard.update(true, &[healthy], &known, 0);
+
+        let disabled = BrowserWindowSample {
+            window_handle: 42,
+            process_id: 900,
+            app_id: "chrome.exe".into(),
+            browser: "Google Chrome".into(),
+            healthy: false,
+        };
+        known.insert(42, (900, "chrome.exe".to_string()));
+        guard.update(true, &[disabled], &known, 1_000);
+
+        let mut window = captured_window("chrome.exe", Some("youtube.com"));
+        window.window_handle = 42;
+        window.process_id = 900;
+        window.app_name = "Google Chrome".into();
+
+        let matched = browser_protection_match(true, &guard, &window, 1_000, false)
+            .expect("youtube tab while extension disabled must block immediately");
+        assert_eq!(matched.reason, "browser_protection");
+        assert_eq!(matched.kind, "browser");
+        assert_eq!(matched.target, "Google Chrome");
+
+        // Extension settings page remains reachable during the repair window.
+        window.browser_domain = None;
+        window.is_extension_settings_page = true;
+        assert!(browser_protection_match(true, &guard, &window, 1_000, false).is_none());
+
+        // Launching extension settings temporarily pauses only the repair block.
+        window.is_extension_settings_page = false;
+        assert!(browser_protection_match(true, &guard, &window, 1_000, true).is_none());
+        assert!(browser_protection_match(false, &guard, &window, 1_000, false).is_none());
     }
     #[test]
     fn website_targets_are_not_enforced_natively_but_explicit_app_targets_are() {

@@ -10,6 +10,7 @@ pub struct CapturedWindow {
     pub executable_path: Option<String>,
     pub window_title: String,
     pub browser_domain: Option<String>,
+    pub is_extension_settings_page: bool,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -52,6 +53,20 @@ pub fn normalized_domain(value: &str) -> Option<String> {
         return None;
     }
     Some(host.strip_prefix("www.").unwrap_or(&host).to_string())
+}
+
+pub fn is_extension_settings_url(value: &str) -> bool {
+    let candidate = value.trim();
+    if candidate.is_empty() || candidate.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let Ok(parsed) = Url::parse(candidate) else {
+        return false;
+    };
+    matches!(
+        parsed.scheme(),
+        "chrome" | "edge" | "brave" | "vivaldi" | "opera" | "arc"
+    ) && parsed.host_str() == Some("extensions")
 }
 
 /// The value exposed by a browser's address bar is also the value being typed
@@ -164,6 +179,9 @@ mod platform {
             let browser_domain = if capture_browser_domains {
                 browser_url.as_deref().and_then(normalized_domain)
             } else { None };
+            let is_extension_settings_page = browser_url
+                .as_deref()
+                .is_some_and(is_extension_settings_url);
             let mut process_id = 0;
             GetWindowThreadProcessId(hwnd, Some(&mut process_id));
             Ok(Some(CapturedWindow {
@@ -174,6 +192,7 @@ mod platform {
                 executable_path: path,
                 window_title: title,
                 browser_domain,
+                is_extension_settings_page,
             }))
         }
     }
@@ -889,6 +908,27 @@ mod tests {
         assert_eq!(committed_browser_url("x.com", false).as_deref().and_then(normalized_domain), Some("x.com".into()));
         assert_eq!(committed_browser_url("chrome://extensions/", true), None);
         assert_eq!(committed_browser_url("chrome://extensions/", false), Some("chrome://extensions/".into()));
+    }
+
+    #[test]
+    fn recognizes_chromium_extension_settings_urls_only() {
+        assert!(is_extension_settings_url("chrome://extensions/"));
+        assert!(is_extension_settings_url("chrome://extensions"));
+        assert!(is_extension_settings_url(
+            "chrome://extensions/?id=fkkpmoiageeieaoplphafmhjkkdadcnf"
+        ));
+        assert!(is_extension_settings_url("edge://extensions/"));
+        assert!(is_extension_settings_url("brave://extensions/"));
+        assert!(is_extension_settings_url("vivaldi://extensions/"));
+        assert!(is_extension_settings_url("opera://extensions/"));
+        assert!(is_extension_settings_url("arc://extensions/"));
+
+        assert!(!is_extension_settings_url(""));
+        assert!(!is_extension_settings_url("https://www.youtube.com/"));
+        assert!(!is_extension_settings_url("https://extensions/"));
+        assert!(!is_extension_settings_url("chrome://settings/"));
+        assert!(!is_extension_settings_url("chrome://newtab/"));
+        assert!(!is_extension_settings_url("chrome://extensions/ extra"));
     }
     #[test]
     fn recognizes_browsers() {

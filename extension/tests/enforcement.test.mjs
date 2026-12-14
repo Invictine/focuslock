@@ -497,4 +497,24 @@ await handlers.activated({ tabId: 52 });
 await new Promise(resolve => setImmediate(resolve));
 assert.deepEqual(reloadedTabIds, [52, 52], 'tabs.onActivated recovers unmounted X tab after cooldown');
 
+// Background tabs still loading when the extension starts/re-enables must not
+// be cached as enforced before their content script responds, so completion
+// triggers recovery reload.
+reloadedTabIds.length = 0;
+const loadingYtTab = { id: 53, url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', active: false, status: 'loading', discarded: false };
+tabsById.set(53, loadingYtTab);
+activeTabs = [loadingYtTab];
+await resetState({
+  ...fundedState,
+  lists: [],
+  cloudSites: [{ domain: 'youtube.com', isBlocked: true }],
+  cloudPolicy: { state: { creditBalanceSeconds: 0, lastResetDate: '2026-09-27' }, groups: [], limits: [], schedules: [] },
+});
+await new Promise(resolve => setImmediate(resolve));
+assert.deepEqual(reloadedTabIds, [], 'loading tab is not prematurely reloaded before completion');
+loadingYtTab.status = 'complete';
+await handlers.updated(53, { status: 'complete' }, loadingYtTab);
+await new Promise(resolve => setImmediate(resolve));
+assert.deepEqual(reloadedTabIds, [53], 'completed background YouTube tab recovers when content script is missing');
+
 console.log('extension enforcement regression tests passed');

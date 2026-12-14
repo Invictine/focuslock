@@ -8,6 +8,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 
 pub const GRACE_MS: u64 = 60_000;
+pub const STARTUP_GRACE_MS: u64 = 4_000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BrowserWindowSample {
@@ -35,6 +36,7 @@ struct PendingWindow {
     started_at_ms: u64,
     reason: &'static str,
     healthy_since_ms: Option<u64>,
+    was_healthy: bool,
 }
 
 /// Keeps a separate repair cycle for each observed browser HWND.
@@ -42,6 +44,7 @@ struct PendingWindow {
 #[derive(Debug, Default)]
 pub struct BrowserGuard {
     pending: HashMap<isize, PendingWindow>,
+    known_healthy: HashMap<isize, (u32, String)>,
 }
 
 impl BrowserGuard {
@@ -60,10 +63,21 @@ impl BrowserGuard {
                 *pid == pending.process_id && app_id.eq_ignore_ascii_case(&pending.app_id)
             })
         });
+        self.known_healthy.retain(|hwnd, (expected_pid, expected_app)| {
+            known_windows.get(hwnd).is_some_and(|(pid, app_id)| {
+                *pid == *expected_pid && app_id.eq_ignore_ascii_case(expected_app)
+            })
+        });
 
         for window in windows {
             if window.window_handle == 0 || window.process_id == 0 {
                 continue;
+            }
+            if window.healthy {
+                self.known_healthy.insert(
+                    window.window_handle,
+                    (window.process_id, window.app_id.clone()),
+                );
             }
             let pending = self.pending.get_mut(&window.window_handle).filter(|pending| {
                 pending.process_id == window.process_id
@@ -71,6 +85,7 @@ impl BrowserGuard {
             });
             if let Some(pending) = pending {
                 if window.healthy {
+                    pending.was_healthy = true;
                     let healthy_since = *pending.healthy_since_ms.get_or_insert(now_ms);
                     if now_ms.saturating_sub(healthy_since) >= GRACE_MS {
                         self.pending.remove(&window.window_handle);
@@ -78,10 +93,17 @@ impl BrowserGuard {
                 } else if let Some(healthy_since) = pending.healthy_since_ms.take() {
                     // A short reconnect pauses the budget without refilling it.
                     pending.started_at_ms += now_ms.saturating_sub(healthy_since);
+                    pending.was_healthy = true;
                 }
                 continue;
             }
             if required && !window.healthy {
+                let was_healthy = self
+                    .known_healthy
+                    .get(&window.window_handle)
+                    .is_some_and(|(pid, app_id)| {
+                        *pid == window.process_id && app_id.eq_ignore_ascii_case(&window.app_id)
+                    });
                 self.pending.insert(
                     window.window_handle,
                     PendingWindow {
@@ -95,6 +117,7 @@ impl BrowserGuard {
                             "extension_missing"
                         },
                         healthy_since_ms: None,
+                        was_healthy,
                     },
                 );
             }
@@ -143,6 +166,31 @@ impl BrowserGuard {
 
     pub fn is_recovering(&self, hwnd: isize) -> bool {
         self.pending.get(&hwnd).is_some_and(|pending| pending.healthy_since_ms.is_some())
+    }
+
+    /// Returns the block reason when a foreground browser window lacks a healthy
+    /// extension lease outside its initial startup window (or immediately once
+    /// a previously healthy window loses its lease).
+    pub fn should_block_window(
+        &self,
+        hwnd: isize,
+        process_id: u32,
+        app_id: &str,
+        now_ms: u64,
+    ) -> Option<&'static str> {
+        let pending = self.pending.get(&hwnd).filter(|pending| {
+            pending.process_id == process_id && pending.app_id.eq_ignore_ascii_case(app_id)
+        })?;
+        if pending.healthy_since_ms.is_some() {
+            return None;
+        }
+        if pending.reason == "browser_unsupported" {
+            return Some("browser_unsupported");
+        }
+        if pending.was_healthy || now_ms.saturating_sub(pending.started_at_ms) >= STARTUP_GRACE_MS {
+            return Some("browser_protection");
+        }
+        None
     }
 
     /// Select the same window as the repair notice, including deterministic
@@ -436,5 +484,57 @@ mod tests {
         guard.update(true, &[chrome.clone()], &known(&[chrome]), 0);
         assert!(guard.update(false, &[], &HashMap::new(), 1).0.is_none());
         assert_eq!(guard.pending_count(), 0);
+    }
+
+    #[test]
+    fn previously_healthy_window_blocks_immediately_while_startup_gets_short_grace() {
+        let mut guard = BrowserGuard::default();
+        let startup = sample(10, 100, "chrome.exe", false);
+        let live_healthy = sample(11, 100, "chrome.exe", true);
+        let both = [startup.clone(), live_healthy.clone()];
+        guard.update(true, &both, &known(&both), 0);
+
+        assert_eq!(guard.should_block_window(10, 100, "chrome.exe", 0), None);
+        assert_eq!(
+            guard.should_block_window(10, 100, "chrome.exe", STARTUP_GRACE_MS - 1),
+            None
+        );
+        assert_eq!(
+            guard.should_block_window(10, 100, "chrome.exe", STARTUP_GRACE_MS),
+            Some("browser_protection")
+        );
+        assert_eq!(guard.should_block_window(11, 100, "chrome.exe", 0), None);
+
+        // Once the previously healthy window loses its lease, it is blocked at 0ms.
+        let disabled = sample(11, 100, "chrome.exe", false);
+        let next = [startup, disabled.clone()];
+        guard.update(true, &next, &known(&next), 10_000);
+        assert_eq!(
+            guard.should_block_window(11, 100, "chrome.exe", 10_000),
+            Some("browser_protection")
+        );
+
+        // Recovering stops blocking immediately, and re-disabling even after
+        // a full recovery cycle still blocks at 0ms.
+        let recovered = sample(11, 100, "chrome.exe", true);
+        guard.update(true, &[recovered.clone()], &known(&[recovered.clone()]), 15_000);
+        assert_eq!(guard.should_block_window(11, 100, "chrome.exe", 15_000), None);
+        guard.update(true, &[recovered.clone()], &known(&[recovered]), 15_000 + GRACE_MS);
+        guard.update(true, &[disabled.clone()], &known(&[disabled]), 20_000 + GRACE_MS);
+        assert_eq!(
+            guard.should_block_window(11, 100, "chrome.exe", 20_000 + GRACE_MS),
+            Some("browser_protection")
+        );
+    }
+
+    #[test]
+    fn unsupported_browser_blocks_immediately() {
+        let mut guard = BrowserGuard::default();
+        let firefox = sample(20, 200, "firefox.exe", false);
+        guard.update(true, &[firefox.clone()], &known(&[firefox]), 1_000);
+        assert_eq!(
+            guard.should_block_window(20, 200, "firefox.exe", 1_000),
+            Some("browser_unsupported")
+        );
     }
 }

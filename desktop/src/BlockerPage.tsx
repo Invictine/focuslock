@@ -132,11 +132,14 @@ export default function BlockerPage() {
   const native = tauriAvailable();
   const [blocker, setBlocker] = useState<BlockerPayload | null>(null);
   const { state: frog } = useFrogState();
+  const [openingSettings, setOpeningSettings] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const dismissSentRef = useRef(false);
   const cardRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     if (blocker?.visible !== false && blocker?.reason) {
+      setActionError(null);
       cardRef.current?.focus();
     }
   }, [blocker?.visible, blocker?.reason, blocker?.target]);
@@ -194,6 +197,19 @@ export default function BlockerPage() {
   function blockerAction(action: "eat_frog" | "dismiss") {
     if (!native) return;
     invoke("blocker_action", { action }).catch(() => undefined);
+  }
+
+  async function openExtensionSettings() {
+    if (!native || openingSettings) return;
+    setOpeningSettings(true);
+    setActionError(null);
+    try {
+      await invoke("open_browser_extension_settings");
+    } catch (error) {
+      setActionError(String(error));
+    } finally {
+      setOpeningSettings(false);
+    }
   }
 
   // Web preview (no Tauri internals): render a plain, harmless notice.
@@ -313,6 +329,51 @@ export default function BlockerPage() {
             This app is permanently blocked in FocusLock. There is no removal, credits, or
             emergency pass.
           </p>
+        </section>
+      </main>
+    );
+  }
+
+  if (reason === "browser_protection" || reason === "browser_unsupported") {
+    const unsupported = reason === "browser_unsupported";
+    return (
+      <main className="blocker-page" role="dialog" aria-modal="true" aria-labelledby="blocker-title">
+        <section className="blocker-card" ref={cardRef} tabIndex={-1}>
+          <p className="blocker-pill hard-lock">
+            <ShieldGlyph /> {unsupported ? "Unsupported browser" : "Browser protection"}
+          </p>
+          <h1 id="blocker-title">
+            {unsupported ? "Use a supported browser" : "Reconnect FocusLock"}
+          </h1>
+          <p className="blocker-copy">
+            {unsupported
+              ? `${target || "This browser"} is not supported for FocusLock website protection. Switch to Chrome, Edge, Brave, Vivaldi, Opera, or Arc.`
+              : `Website protection is paused in ${target || "your browser"}. Re-enable the FocusLock extension with access to all websites to keep browsing.`}
+          </p>
+          {actionError && (
+            <p className="blocker-error" role="alert">
+              {actionError}
+            </p>
+          )}
+          <div className="blocker-actions">
+            {!unsupported && (
+              <button
+                type="button"
+                className="blocker-primary"
+                onClick={() => void openExtensionSettings()}
+                disabled={openingSettings}
+              >
+                {openingSettings ? "Opening extensions…" : "Open extension settings"}
+              </button>
+            )}
+            <button
+              type="button"
+              className="blocker-secondary"
+              onClick={() => blockerAction("dismiss")}
+            >
+              Back to work
+            </button>
+          </div>
         </section>
       </main>
     );

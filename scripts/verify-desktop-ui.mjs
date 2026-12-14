@@ -666,6 +666,8 @@ try {
     ["limit", { blocker: { visible: true, reason: "limit", target: "reddit.com" } }, /Daily limit reached/],
     ["permanent", { blocker: { visible: true, reason: "permanent", target: "com.example.app" } }, /Permanently blocked/],
     ["frog", { blocker: { visible: true, reason: "frog", target: "youtube.com" } }, /Eat the frog first/],
+    ["browser_protection", { blocker: { visible: true, reason: "browser_protection", target: "Google Chrome" } }, /Reconnect FocusLock/],
+    ["browser_unsupported", { blocker: { visible: true, reason: "browser_unsupported", target: "Mozilla Firefox" } }, /Use a supported browser/],
   ]) {
     const scenario = await openPage(state, "#/blocked");
     await scenario.page.getByRole("dialog").waitFor();

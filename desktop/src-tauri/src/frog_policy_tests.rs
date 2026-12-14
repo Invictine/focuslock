@@ -9,6 +9,7 @@ fn window(app_id: &str, domain: Option<&str>) -> CapturedWindow {
         executable_path: None,
         window_title: String::new(),
         browser_domain: domain.map(str::to_string),
+        is_extension_settings_page: false,
     }
 }
 
