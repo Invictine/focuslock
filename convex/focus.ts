@@ -448,7 +448,9 @@ export const getSyncPulse = query({
       sitesPromise,
       shouldLoadPermanent ? (legacyPermanentRows ? Promise.resolve(legacyPermanentRows) : loadPermanentBlocks(ctx, userId)) : Promise.resolve(undefined),
       args.usageDate !== undefined
-        ? (args.compactUsage ? loadPolicyUsageSummary(ctx, userId, args.usageDate) : loadUsageSummary(ctx, userId, { fromDate: args.usageDate, toDate: args.usageDate }))
+        ? ((args.compactUsage ?? args.knownPolicyVersion !== undefined)
+            ? loadPolicyUsageSummary(ctx, userId, args.usageDate)
+            : loadUsageSummary(ctx, userId, { fromDate: args.usageDate, toDate: args.usageDate }))
         : Promise.resolve(undefined),
     ]);
     const includePolicyPrefs = args.knownPolicyVersion !== undefined;

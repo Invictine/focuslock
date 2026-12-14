@@ -31,7 +31,7 @@ function policyArgsFor(state) {
   // A stable full query lets Convex deliver changes without repeatedly changing
   // version arguments or downloading the dashboard/work history.
   return { sitesUpdatedAt: -1, prefsUpdatedAt: -1, nukeUpdatedAt: -1, knownPolicyVersion: '',
-    ...(needsUsage ? { usageDate: self.FocusLockStore.todayKey(), compactUsage: true } : {}) };
+    ...(needsUsage ? { usageDate: self.FocusLockStore.todayKey() } : {}) };
 }
 
 async function startLivePolicy(handlers, state) {
@@ -681,7 +681,6 @@ async function syncUsage(state, reason) {
       || (state.cloudPolicy.limits || []).some(limit => limit.dailyLimitMinutes > 0);
     if (needsUsage) {
       pulseArgs.usageDate = self.FocusLockStore.todayKey();
-      pulseArgs.compactUsage = true;
     }
     const acknowledgedBuckets = mergeBuckets(uploaded, pending);
     const usageBaseline = {};

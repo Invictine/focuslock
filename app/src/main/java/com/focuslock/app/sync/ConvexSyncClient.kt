@@ -217,6 +217,7 @@ class ConvexSyncClient(
     private val client = http ?: sharedHttpClient
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
     val json = Json { ignoreUnknownKeys = true }
+    @Volatile private var snapshotSupportsClockFilters = true
 
     private fun removalState(raw: JSONObject): RemovalReminderRemoteState {
         val media = raw.optJSONObject("media")
@@ -304,8 +305,13 @@ class ConvexSyncClient(
     private suspend fun getRemovalReminderStateRaw(): JSONObject = post("/api/query", "removalReminder:getState", JSONObject())
         ?: throw IllegalStateException("Could not reload reminder settings after a conflict")
 
-    private suspend fun post(path: String, function: String, args: JSONObject): JSONObject? = withContext(Dispatchers.IO) {
-        val token = tokenProvider() ?: return@withContext null
+    private data class PostOutcome(val value: JSONObject?, val argumentValidationError: Boolean = false)
+
+    private suspend fun post(path: String, function: String, args: JSONObject): JSONObject? =
+        postWithOutcome(path, function, args).value
+
+    private suspend fun postWithOutcome(path: String, function: String, args: JSONObject): PostOutcome = withContext(Dispatchers.IO) {
+        val token = tokenProvider() ?: return@withContext PostOutcome(null)
         val body = JSONObject().put("path", function).put("args", args).toString()
             .toRequestBody(jsonMedia)
         val req = Request.Builder()
@@ -315,24 +321,31 @@ class ConvexSyncClient(
             .build()
         try {
             client.newCall(req).execute().use { resp ->
+                val text = resp.body?.string()
                 if (!resp.isSuccessful) {
+                    val isArgError = text?.contains("ArgumentValidationError", ignoreCase = true) == true ||
+                        text?.contains("extra field", ignoreCase = true) == true
                     android.util.Log.w("ConvexSync", "$function → HTTP ${resp.code}")
-                    return@withContext null
+                    return@withContext PostOutcome(null, argumentValidationError = isArgError)
                 }
-                val text = resp.body?.string() ?: return@withContext null
+                if (text == null) return@withContext PostOutcome(null)
                 val root = JSONObject(text)
                 if (root.optString("status") != "success") {
-                    android.util.Log.w("ConvexSync", "$function → ${root.optString("errorMessage", "non-success")}")
-                    return@withContext null
+                    val err = root.optString("errorMessage", "non-success")
+                    val isArgError = err.contains("ArgumentValidationError", ignoreCase = true) ||
+                        err.contains("extra field", ignoreCase = true)
+                    android.util.Log.w("ConvexSync", "$function → $err")
+                    return@withContext PostOutcome(null, argumentValidationError = isArgError)
                 }
                 // Query returns {"value":...}; mutation returns value directly or wrapped.
-                if (root.has("value")) root.optJSONObject("value") ?: JSONObject().put("_primitive", root.opt("value"))
+                val value = if (root.has("value")) root.optJSONObject("value") ?: JSONObject().put("_primitive", root.opt("value"))
                 else root
+                PostOutcome(value)
             }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             android.util.Log.w("ConvexSync", "$function network error: ${e.message}")
-            null
+            PostOutcome(null)
         }
     }
 
@@ -402,19 +415,31 @@ class ConvexSyncClient(
         canSkipUsageWhenUnchanged: Boolean = false,
         canSkipCatalogWhenUnchanged: Boolean = false,
     ): Snapshot? {
-        val args = JSONObject()
-        cached?.version?.takeIf { it.isNotBlank() }?.let { args.put("knownVersion", it) }
-        args.put("knownGroupsUpdatedAt", cached?.groupsState?.updatedAt ?: -1L)
-        cached?.permanentUpdatedAt?.takeIf { it > 0L }?.let { args.put("knownPermanentUpdatedAt", it) }
-        if (canSkipUsageWhenUnchanged && cached != null && cached.usageUpdatedAt > 0L) {
-            args.put("knownUsageUpdatedAt", cached.usageUpdatedAt)
+        fun buildArgs(includeExtendedClocks: Boolean): JSONObject = JSONObject().apply {
+            cached?.version?.takeIf { it.isNotBlank() }?.let { put("knownVersion", it) }
+            put("knownGroupsUpdatedAt", cached?.groupsState?.updatedAt ?: -1L)
+            if (includeExtendedClocks) {
+                cached?.permanentUpdatedAt?.takeIf { it > 0L }?.let { put("knownPermanentUpdatedAt", it) }
+                if (canSkipUsageWhenUnchanged && cached != null && cached.usageUpdatedAt > 0L) {
+                    put("knownUsageUpdatedAt", cached.usageUpdatedAt)
+                }
+                if (canSkipCatalogWhenUnchanged && cached != null && cached.catalogUpdatedAt > 0L) {
+                    put("knownCatalogUpdatedAt", cached.catalogUpdatedAt)
+                }
+            }
+            usageDate?.let { put("usageDate", it) }
+            if (includeKnownTargets) put("includeKnownTargets", true)
         }
-        if (canSkipCatalogWhenUnchanged && cached != null && cached.catalogUpdatedAt > 0L) {
-            args.put("knownCatalogUpdatedAt", cached.catalogUpdatedAt)
+
+        val usedExtended = snapshotSupportsClockFilters
+        var args = buildArgs(usedExtended)
+        var outcome = postWithOutcome("/api/query", "focus:getSnapshot", args)
+        if (outcome.value == null && outcome.argumentValidationError && usedExtended) {
+            snapshotSupportsClockFilters = false
+            args = buildArgs(false)
+            outcome = postWithOutcome("/api/query", "focus:getSnapshot", args)
         }
-        usageDate?.let { args.put("usageDate", it) }
-        if (includeKnownTargets) args.put("includeKnownTargets", true)
-        val raw = post("/api/query", "focus:getSnapshot", args) ?: return null
+        val raw = outcome.value ?: return null
         val permanentUpdatedAt = if (raw.has("permanentUpdatedAt")) raw.optLong("permanentUpdatedAt", 0L).coerceAtLeast(0L) else cached?.permanentUpdatedAt ?: 0L
         val usageUpdatedAt = if (raw.has("usageUpdatedAt")) raw.optLong("usageUpdatedAt", 0L).coerceAtLeast(0L) else cached?.usageUpdatedAt ?: 0L
         val catalogUpdatedAt = if (raw.has("catalogUpdatedAt")) raw.optLong("catalogUpdatedAt", 0L).coerceAtLeast(0L) else cached?.catalogUpdatedAt ?: 0L
