@@ -27,6 +27,7 @@ await context.addInitScript(() => {
   window.chrome = {
     runtime: { getURL: path => new URL('/extension/' + path, location.origin).href, lastError: null,
       sendMessage: async message => { window.__messages.push(message);
+        if (message.type === 'cloudAuthRefresh') return { ok: true, signedIn: true, user: { id: 'ui', firstName: 'UI', email: 'review@example.test' } };
         if (message.type === 'featureStatus') return { strictMode: false, frog: window.__frog || { enabled: false }, timer: window.__timer };
         if (message.type === 'focusTimerStart') window.__timer = { id: 'timer-1', startedAt: Date.now(), targetMinutes: message.minutes };
         if (message.type === 'focusTimerFinish') { window.__frog.trackedSeconds = 60; window.__timer = null; }

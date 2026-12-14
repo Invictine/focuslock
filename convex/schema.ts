@@ -71,7 +71,16 @@ export default defineSchema({
   // to distinguish "deleted everywhere" from "never synced".
   syncVersions: defineTable({
     userId: v.string(),
-    collection: v.union(v.literal("blockedApps"), v.literal("blockedWebsites"), v.literal("appLimits"), v.literal("blockSchedules"), v.literal("targetGroups")),
+    collection: v.union(
+      v.literal("blockedApps"),
+      v.literal("blockedWebsites"),
+      v.literal("appLimits"),
+      v.literal("blockSchedules"),
+      v.literal("targetGroups"),
+      v.literal("permanentBlocks"),
+      v.literal("usageCatalog"),
+      v.literal("todayUsage"),
+    ),
     updatedAt: v.number(),
   }).index("by_user_collection", ["userId", "collection"]),
 

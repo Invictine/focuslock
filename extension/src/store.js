@@ -4,7 +4,42 @@
   let lastLoadedState = null;
   const baselines = new WeakMap();
   let localWrites = Promise.resolve();
-  const copy = value => JSON.parse(JSON.stringify(value));
+  const copy = value => {
+    if (typeof structuredClone === 'function') {
+      try { return structuredClone(value); } catch { /* fall through */ }
+    }
+    return JSON.parse(JSON.stringify(value));
+  };
+  function deepEqual(a, b) {
+    if (Object.is(a, b)) return true;
+    if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') {
+      return typeof a === 'number' && typeof b === 'number' && Number.isNaN(a) && Number.isNaN(b);
+    }
+    if (Array.isArray(a) || Array.isArray(b)) {
+      if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i++) {
+        const av = a[i] === undefined ? null : a[i];
+        const bv = b[i] === undefined ? null : b[i];
+        if (!deepEqual(av, bv)) return false;
+      }
+      return true;
+    }
+    const keysA = Object.keys(a);
+    const keysB = Object.keys(b);
+    let countA = 0;
+    for (let i = 0; i < keysA.length; i++) {
+      const k = keysA[i];
+      const av = a[k];
+      if (av === undefined) continue;
+      countA++;
+      if (!Object.hasOwn(b, k) || b[k] === undefined || !deepEqual(av, b[k])) return false;
+    }
+    let countB = 0;
+    for (let i = 0; i < keysB.length; i++) {
+      if (b[keysB[i]] !== undefined) countB++;
+    }
+    return countA === countB;
+  }
   // chrome.storage may reorder object keys. Compare values, never insertion order.
   const serialized = value => JSON.stringify(value, (_key, item) =>
     item && typeof item === 'object' && !Array.isArray(item)
@@ -43,13 +78,13 @@
       if (serialized(oldSites) !== serialized(nextSites) && oldList.mode !== 'blacklist') return false;
       const oldRest = { ...oldList }; delete oldRest.sites; delete oldRest.enabled;
       const nextRest = { ...next }; delete nextRest.sites; delete nextRest.enabled;
-      if (serialized(oldRest) !== serialized(nextRest)) return false;
+      if (!deepEqual(oldRest, nextRest)) return false;
     }
     for (const list of nextSettings.lists) {
       if (oldIds.has(list.id)) continue;
       if (list.enabled !== true || list.mode !== 'blacklist' || !Array.isArray(list.sites) || !list.sites.length) return false;
     }
-    if (serialized(oldSettings.schedules) !== serialized(nextSettings.schedules)) return false;
+    if (!deepEqual(oldSettings.schedules, nextSettings.schedules)) return false;
     const permanent = new Set(nextSettings.permanentSites);
     return oldSettings.permanentSites.every((domain) => permanent.has(domain));
   }
@@ -184,7 +219,7 @@
     return withStateLock(async () => {
       const got = await chrome.storage.local.get(KEY);
       const state = got?.[KEY] ? migrate(got[KEY]) : defaultState();
-      if (serialized(got?.[KEY]) !== serialized(state)) {
+      if (!deepEqual(got?.[KEY], state)) {
         await chrome.storage.local.set({ [KEY]: state });
       }
       lastLoadedState = copy(state);
@@ -234,8 +269,14 @@
       if (typeof until === 'number' && Number.isFinite(until) && until > 0 && domain.length <= 253) snoozes[domain.toLowerCase()] = until;
     }
     const cloudSites = Array.isArray(s.cloudSites) ? s.cloudSites.filter(site => site && typeof site.domain === 'string' && site.domain.length <= 253)
-      .slice(0, 10000).map(site => ({ domain: site.domain.toLowerCase(), isBlocked: Boolean(site.isBlocked),
-        ...(typeof site.category === 'string' ? { category: site.category.slice(0, 80) } : {}) })) : [];
+      .slice(0, 10000).map(site => {
+        const entry = { domain: site.domain.toLowerCase(), isBlocked: Boolean(site.isBlocked),
+          ...(typeof site.category === 'string' ? { category: site.category.slice(0, 80) } : {}) };
+        return s.cloudSites.length > 16 ? Object.freeze(entry) : entry;
+      }) : [];
+    if (cloudSites.length > 16) Object.freeze(cloudSites);
+    const permanentSites = normalizePermanentSites(s.permanentSites);
+    if (permanentSites.length > 16) Object.freeze(permanentSites);
     const nuclear = record(s.nuclear);
     const security = record(s.security);
     const settings = record(s.settings);
@@ -247,7 +288,7 @@
         ? { ...s.cloudPolicy, groups: Array.isArray(s.cloudPolicy.groups) ? s.cloudPolicy.groups : [],
           limits: Array.isArray(s.cloudPolicy.limits) ? s.cloudPolicy.limits : [],
           schedules: Array.isArray(s.cloudPolicy.schedules) ? s.cloudPolicy.schedules : [] } : null,
-      permanentSites: normalizePermanentSites(s.permanentSites),
+      permanentSites,
       youtubeChannels: normalizeYoutubeChannels(s.youtubeChannels),
       nuclear: { ...d.nuclear, active: nuclear.active === true, until: Math.max(0, finite(nuclear.until)), allow: strings(nuclear.allow) },
       blockedLog: Array.isArray(s.blockedLog) ? s.blockedLog.filter(x => x && typeof x === 'object' && typeof x.url === 'string').slice(0, 500) : [],
@@ -307,11 +348,8 @@
           throw new Error('The account changed. Reload before saving this change.');
         }
         for (const key of new Set([...Object.keys(before), ...Object.keys(proposed)])) {
-          const oldValue = serialized(before[key]);
-          const nextValue = serialized(proposed[key]);
-          if (oldValue === nextValue) continue;
-          const currentValue = serialized(latest[key]);
-          if (currentValue !== oldValue && currentValue !== nextValue) {
+          if (deepEqual(before[key], proposed[key])) continue;
+          if (!deepEqual(latest[key], before[key]) && !deepEqual(latest[key], proposed[key])) {
             throw new Error('Settings changed in another FocusLock window. Reload and try again.', { cause: { field: key } });
           }
           if (Object.hasOwn(proposed, key)) merged[key] = proposed[key];
@@ -333,7 +371,7 @@
         ...(Array.isArray(latest?.permanentSites) ? latest.permanentSites : []),
         ...(Array.isArray(proposed.permanentSites) ? proposed.permanentSites : []),
       ]);
-      if (serialized(latest) !== serialized(merged)) await chrome.storage.local.set({ [KEY]: merged });
+      if (!deepEqual(latest, merged)) await chrome.storage.local.set({ [KEY]: merged });
       lastLoadedState = copy(merged);
       baselines.set(state, copy(merged));
       for (const key of Object.keys(state)) if (!Object.hasOwn(merged, key)) delete state[key];

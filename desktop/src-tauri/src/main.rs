@@ -71,13 +71,11 @@ fn main() {
                 } else { app.state::<TrackerRuntime>().mark_hotkey_available(); }
             }
             app.manage(background::BackgroundRuntime::default());
-            // The blocker window exists for the whole app lifetime, hidden.
-            // If it cannot be created the tracker falls back to minimizing.
+            // The blocker window exists for the whole app lifetime, hidden, so
+            // enforcement presentation is immediate. The browser-repair helper
+            // window is created lazily only if an extension incident occurs.
             if let Err(error) = blocker::build_blocker_window(app.handle()) {
                 eprintln!("Could not create the blocker window: {error}");
-            }
-            if let Err(error) = browser_warning::build_browser_warning_window(app.handle()) {
-                eprintln!("Could not create the browser repair notice: {error}");
             }
             // Tauri creates automatic windows before this setup hook, so the
             // configured main window has create:false and is built here.

@@ -399,13 +399,29 @@ class ConvexSyncClient(
         cached: Snapshot? = null,
         usageDate: String? = null,
         includeKnownTargets: Boolean = false,
+        canSkipUsageWhenUnchanged: Boolean = false,
+        canSkipCatalogWhenUnchanged: Boolean = false,
     ): Snapshot? {
         val args = JSONObject()
         cached?.version?.takeIf { it.isNotBlank() }?.let { args.put("knownVersion", it) }
         args.put("knownGroupsUpdatedAt", cached?.groupsState?.updatedAt ?: -1L)
+        cached?.permanentUpdatedAt?.takeIf { it > 0L }?.let { args.put("knownPermanentUpdatedAt", it) }
+        if (canSkipUsageWhenUnchanged && cached != null && cached.usageUpdatedAt > 0L) {
+            args.put("knownUsageUpdatedAt", cached.usageUpdatedAt)
+        }
+        if (canSkipCatalogWhenUnchanged && cached != null && cached.catalogUpdatedAt > 0L) {
+            args.put("knownCatalogUpdatedAt", cached.catalogUpdatedAt)
+        }
         usageDate?.let { args.put("usageDate", it) }
         if (includeKnownTargets) args.put("includeKnownTargets", true)
         val raw = post("/api/query", "focus:getSnapshot", args) ?: return null
+        val permanentUpdatedAt = if (raw.has("permanentUpdatedAt")) raw.optLong("permanentUpdatedAt", 0L).coerceAtLeast(0L) else cached?.permanentUpdatedAt ?: 0L
+        val usageUpdatedAt = if (raw.has("usageUpdatedAt")) raw.optLong("usageUpdatedAt", 0L).coerceAtLeast(0L) else cached?.usageUpdatedAt ?: 0L
+        val catalogUpdatedAt = if (raw.has("catalogUpdatedAt")) raw.optLong("catalogUpdatedAt", 0L).coerceAtLeast(0L) else cached?.catalogUpdatedAt ?: 0L
+        val usageUnchanged = usageDate != null && args.has("knownUsageUpdatedAt") &&
+            !raw.has("usageSummary") && raw.has("usageUpdatedAt") && usageUpdatedAt == (cached?.usageUpdatedAt ?: -1L)
+        val catalogUnchanged = includeKnownTargets && args.has("knownCatalogUpdatedAt") &&
+            !raw.has("knownTargets") && raw.has("catalogUpdatedAt") && catalogUpdatedAt == (cached?.catalogUpdatedAt ?: -1L)
         if (raw.optBoolean("unchanged", false)) {
             val previous = cached?.takeIf { it.version == raw.optString("version") } ?: return null
             val groupsState = raw.optJSONObject("groupsState")?.let(::parseGroupsState)
@@ -420,10 +436,23 @@ class ConvexSyncClient(
                 nukeIncluded = raw.has("nuke") || previous.nukeIncluded,
                 prefs = if (raw.has("prefs")) raw.optJSONObject("prefs")?.let(::parsePrefs) else previous.prefs,
                 prefsIncluded = raw.has("prefs") || previous.prefsIncluded,
+                permanentUpdatedAt = permanentUpdatedAt,
+                usageUpdatedAt = usageUpdatedAt,
+                catalogUpdatedAt = catalogUpdatedAt,
+                usageSummaryUnchanged = usageUnchanged,
+                knownTargetsUnchanged = catalogUnchanged,
             )
         }
         if (raw.optBoolean("partial", false) && cached == null) return null
-        return try { parseSnapshot(raw, if (raw.optBoolean("partial", false)) cached else null) }
+        return try {
+            parseSnapshot(raw, if (raw.optBoolean("partial", false)) cached else null).copy(
+                permanentUpdatedAt = permanentUpdatedAt,
+                usageUpdatedAt = usageUpdatedAt,
+                catalogUpdatedAt = catalogUpdatedAt,
+                usageSummaryUnchanged = usageUnchanged,
+                knownTargetsUnchanged = catalogUnchanged,
+            )
+        }
             catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; null }
     }
 
@@ -858,6 +887,11 @@ class ConvexSyncClient(
         val permanentBlocks: List<RemotePermanentBlock> = emptyList(),
         val nukeIncluded: Boolean = false,
         val prefsIncluded: Boolean = false,
+        val permanentUpdatedAt: Long = 0L,
+        val usageUpdatedAt: Long = 0L,
+        val catalogUpdatedAt: Long = 0L,
+        val usageSummaryUnchanged: Boolean = false,
+        val knownTargetsUnchanged: Boolean = false,
     )
 
     private fun parseSnapshot(root: JSONObject, cached: Snapshot? = null): Snapshot {

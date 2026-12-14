@@ -1,5 +1,6 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { resolve } from "node:path";
 
 export default defineConfig({
   plugins: [react()],
@@ -15,5 +16,22 @@ export default defineConfig({
     },
   },
   envPrefix: ["VITE_"],
-  build: { target: "es2021" },
+  build: {
+    target: "es2021",
+    rollupOptions: {
+      input: {
+        main: resolve(__dirname, "index.html"),
+        blocked: resolve(__dirname, "blocked.html"),
+        "browser-repair": resolve(__dirname, "browser-repair.html"),
+      },
+      output: {
+        manualChunks(id) {
+          if (id.includes("targetIcons.json")) return "target-icons";
+          if (id.includes("node_modules/@clerk/")) return "vendor-clerk";
+          if (id.includes("node_modules/convex/")) return "vendor-convex";
+          if (id.includes("node_modules/react/") || id.includes("node_modules/react-dom/")) return "vendor-react";
+        },
+      },
+    },
+  },
 });

@@ -86,16 +86,35 @@ export const recordUsageBatch = mutation({
         if (legacy) await ctx.scheduler.runAfter(0, internal.retention.backfillUserCatalog, { userId });
       }
     }
-    let written = 0;
-    let leisureDebitSeconds = 0;
-    const leisureByDate = new Map<string, number>();
-    for (const bucket of normalized.values()) {
+    const bucketList = [...normalized.values()];
+    for (const bucket of bucketList) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(bucket.date)) throw new Error("Invalid usage date");
       const targetKey = bucket.targetKey.trim().toLowerCase().slice(0, 500);
       if (!targetKey) throw new Error("Usage target is required");
       if (![bucket.trackedSeconds, bucket.updatedAt, bucket.leisureSeconds ?? 0, bucket.blockedSeconds ?? 0, bucket.launchCount ?? 0].every(Number.isFinite)) {
         throw new Error("Usage counters and timestamps must be finite");
       }
+    }
+
+    // Parallel point lookups avoid serial DB roundtrips across up to 500 buckets.
+    const existingRows = await Promise.all(
+      bucketList.map((bucket) =>
+        ctx.db.query("deviceUsage")
+          .withIndex("by_user_usage_bucket", (q) => q.eq("userId", userId)
+            .eq("deviceId", deviceId).eq("date", bucket.date)
+            .eq("targetKind", bucket.targetKind).eq("targetKey", bucket.targetKey))
+          .first(),
+      ),
+    );
+
+    let written = 0;
+    let catalogDirty = false;
+    let leisureDebitSeconds = 0;
+    const leisureByDate = new Map<string, number>();
+    for (let i = 0; i < bucketList.length; i++) {
+      const bucket = bucketList[i];
+      const existing = existingRows[i];
+      const targetKey = bucket.targetKey;
       const trackedSeconds = Math.max(0, Math.floor(bucket.trackedSeconds));
       const incomingLeisureSeconds = bucket.leisureSeconds === undefined ? undefined : Math.max(0, Math.floor(bucket.leisureSeconds));
       const blockedSeconds = bucket.blockedSeconds === undefined
@@ -104,12 +123,6 @@ export const recordUsageBatch = mutation({
       const launchCount = bucket.launchCount === undefined
         ? undefined
         : Math.max(0, Math.floor(bucket.launchCount));
-      // Exact point lookups read only submitted counters. A sparse offline
-      // batch must not scan months of unrelated history between its dates.
-      const existing = await ctx.db.query("deviceUsage")
-        .withIndex("by_user_usage_bucket", (q) => q.eq("userId", userId)
-          .eq("deviceId", deviceId).eq("date", bucket.date)
-          .eq("targetKind", bucket.targetKind).eq("targetKey", targetKey)).first();
       const stale = Boolean(existing && bucket.updatedAt < existing.updatedAt);
       const storedLeisureSeconds = existing?.leisureSeconds ?? 0;
       const nextLeisureSeconds = incomingLeisureSeconds === undefined
@@ -144,11 +157,34 @@ export const recordUsageBatch = mutation({
         launchCount: nextLaunchCount,
         updatedAt: Math.max(existing?.updatedAt ?? 0, bucket.updatedAt),
       };
-      await ensureCatalogContribution(ctx, { ...value, catalogedTrackedSeconds: existing?.catalogedTrackedSeconds });
+      const catalogDelta = Math.max(0, value.trackedSeconds - (existing?.catalogedTrackedSeconds ?? 0));
+      const labelOrCatChanged = !existing || (value.date >= existing.date &&
+        (existing.targetLabel !== value.targetLabel || existing.category !== value.category));
+      if (catalogDelta > 0 || labelOrCatChanged) {
+        await ensureCatalogContribution(ctx, { ...value, catalogedTrackedSeconds: existing?.catalogedTrackedSeconds });
+        catalogDirty = true;
+      }
       const indexedValue = { ...value, catalogedTrackedSeconds: value.trackedSeconds };
       if (existing) await ctx.db.patch(existing._id, indexedValue);
       else await ctx.db.insert("deviceUsage", indexedValue);
       written++;
+    }
+    if (written > 0) {
+      const nowClock = Date.now();
+      const [usageVer, catalogVer] = await Promise.all([
+        ctx.db.query("syncVersions").withIndex("by_user_collection", (q) => q.eq("userId", userId).eq("collection", "todayUsage")).first(),
+        catalogDirty
+          ? ctx.db.query("syncVersions").withIndex("by_user_collection", (q) => q.eq("userId", userId).eq("collection", "usageCatalog")).first()
+          : Promise.resolve(null),
+      ]);
+      const nextUsageClock = Math.max(nowClock, (usageVer?.updatedAt ?? 0) + 1);
+      if (usageVer) await ctx.db.patch(usageVer._id, { updatedAt: nextUsageClock });
+      else await ctx.db.insert("syncVersions", { userId, collection: "todayUsage", updatedAt: nextUsageClock });
+      if (catalogDirty) {
+        const nextCatalogClock = Math.max(nowClock, (catalogVer?.updatedAt ?? 0) + 1);
+        if (catalogVer) await ctx.db.patch(catalogVer._id, { updatedAt: nextCatalogClock });
+        else await ctx.db.insert("syncVersions", { userId, collection: "usageCatalog", updatedAt: nextCatalogClock });
+      }
     }
     if (leisureDebitSeconds > 0) {
       const state = await ctx.db.query("focusState").withIndex("by_user", (q) => q.eq("userId", userId)).first();
@@ -193,29 +229,75 @@ export const getUsageSummary = query({
   handler: async (ctx, args) => loadUsageSummary(ctx, await requireUserId(ctx), args),
 });
 
+export async function loadPolicyUsageSummary(ctx: QueryCtx, userId: string, date: string) {
+  const parsed = new Date(`${date}T00:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(parsed.getTime()) ||
+      parsed.toISOString().slice(0, 10) !== date) {
+    throw new Error("Invalid usage date");
+  }
+  const [buckets, groups] = await Promise.all([
+    ctx.db.query("deviceUsage")
+      .withIndex("by_user_date", (q) => q.eq("userId", userId).eq("date", date))
+      .collect(),
+    ctx.db.query("targetGroups")
+      .withIndex("by_user", (q: any) => q.eq("userId", userId))
+      .collect(),
+  ]);
+  const byTarget = new Map<string, { targetKind: "app" | "website"; targetKey: string; trackedSeconds: number }>();
+  for (const row of buckets) {
+    const key = `${row.targetKind}:${row.targetKey}`;
+    const existing = byTarget.get(key);
+    if (existing) existing.trackedSeconds += row.trackedSeconds;
+    else byTarget.set(key, { targetKind: row.targetKind, targetKey: row.targetKey, trackedSeconds: row.trackedSeconds });
+  }
+  const groupSummaries = groups.map((group: any) => {
+    let trackedSeconds = 0;
+    for (const member of group.members) {
+      trackedSeconds += byTarget.get(`${member.targetKind}:${member.targetKey}`)?.trackedSeconds ?? 0;
+    }
+    return { groupId: group.groupId, trackedSeconds };
+  });
+  return {
+    date,
+    targets: [...byTarget.values()],
+    groups: groupSummaries,
+  };
+}
+
+export const getPolicyUsageSummary = query({
+  args: { date: v.string() },
+  handler: async (ctx, args) => loadPolicyUsageSummary(ctx, await requireUserId(ctx), args.date),
+});
+
 export async function loadUsageSummary(ctx: QueryCtx, userId: string,
   args: { fromDate?: string; toDate?: string }) {
-    const buckets = args.fromDate && args.toDate
-      ? await ctx.db.query("deviceUsage").withIndex("by_user_date", (q) =>
-          q.eq("userId", userId).gte("date", args.fromDate!).lte("date", args.toDate!),
-        ).collect()
-      : args.fromDate
-        ? await ctx.db.query("deviceUsage").withIndex("by_user_date", (q) =>
-            q.eq("userId", userId).gte("date", args.fromDate!),
+    const skipArchives = Boolean(args.fromDate && args.fromDate >= usageRetentionCutoffDate());
+    const [buckets, archiveCandidates, devices, groups] = await Promise.all([
+      args.fromDate && args.toDate
+        ? ctx.db.query("deviceUsage").withIndex("by_user_date", (q) =>
+            q.eq("userId", userId).gte("date", args.fromDate!).lte("date", args.toDate!),
           ).collect()
-        : args.toDate
-          ? await ctx.db.query("deviceUsage").withIndex("by_user_date", (q) =>
-              q.eq("userId", userId).lte("date", args.toDate!),
+        : args.fromDate
+          ? ctx.db.query("deviceUsage").withIndex("by_user_date", (q) =>
+              q.eq("userId", userId).gte("date", args.fromDate!),
             ).collect()
-          : await ctx.db.query("deviceUsage").withIndex("by_user_date", (q) => q.eq("userId", userId)).collect();
-
-    const archiveCandidates = await ctx.db.query("usageArchives").withIndex("by_user_month", (q) => {
-      const owner = q.eq("userId", userId);
-      if (args.fromDate && args.toDate) return owner.gte("month", args.fromDate.slice(0, 7)).lte("month", args.toDate.slice(0, 7));
-      if (args.fromDate) return owner.gte("month", args.fromDate.slice(0, 7));
-      if (args.toDate) return owner.lte("month", args.toDate.slice(0, 7));
-      return owner;
-    }).collect();
+          : args.toDate
+            ? ctx.db.query("deviceUsage").withIndex("by_user_date", (q) =>
+                q.eq("userId", userId).lte("date", args.toDate!),
+              ).collect()
+            : ctx.db.query("deviceUsage").withIndex("by_user_date", (q) => q.eq("userId", userId)).collect(),
+      skipArchives
+        ? Promise.resolve([])
+        : ctx.db.query("usageArchives").withIndex("by_user_month", (q) => {
+            const owner = q.eq("userId", userId);
+            if (args.fromDate && args.toDate) return owner.gte("month", args.fromDate.slice(0, 7)).lte("month", args.toDate.slice(0, 7));
+            if (args.fromDate) return owner.gte("month", args.fromDate.slice(0, 7));
+            if (args.toDate) return owner.lte("month", args.toDate.slice(0, 7));
+            return owner;
+          }).collect(),
+      loadDeviceProfiles(ctx, userId),
+      ctx.db.query("targetGroups").withIndex("by_user", (q: any) => q.eq("userId", userId)).collect(),
+    ]);
     // A retained range can start later in a month that also has an archive.
     // Exclude archives with no overlapping days before checking granularity.
     const archives = archiveCandidates.filter((archive) => archive.days.some((day) =>
@@ -230,7 +312,6 @@ export async function loadUsageSummary(ctx: QueryCtx, userId: string,
     const archivedTargets = archives.flatMap((archive) => archive.targets.map((target) => ({ ...target, date: target.lastDate })));
     const allTargets = [...buckets, ...archivedTargets];
 
-    const devices = await loadDeviceProfiles(ctx, userId);
     const deviceNames = new Map(devices.map((device) => [device.deviceId, device.name]));
     const byDay = new Map<string, { trackedSeconds: number; blockedSeconds: number }>();
     const byDevice = new Map<string, { trackedSeconds: number; blockedSeconds: number }>();
@@ -295,10 +376,6 @@ export async function loadUsageSummary(ctx: QueryCtx, userId: string,
 
     // Merged buckets: fold every group's members into one logical target so a
     // phone app and the matching desktop site report a single cumulative time.
-    const groups = await ctx.db
-      .query("targetGroups")
-      .withIndex("by_user", (q: any) => q.eq("userId", userId))
-      .collect();
     const memberToGroup = new Map<string, string>();
     for (const group of groups) {
       for (const member of group.members) {

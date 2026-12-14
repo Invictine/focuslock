@@ -159,9 +159,9 @@ class FocusSyncManager(
         if (expectedAccountId != null && currentAccountId != expectedAccountId) return null
         val date = today()
         val updatedAt = System.currentTimeMillis()
+        val baselines = accountId?.let(::usageBaselineMap).orEmpty()
         return secondsByPackage.mapNotNull { (packageName, totalSeconds) ->
-            val seconds = (totalSeconds -
-                (accountId?.let { usageBaseline(it, packageName) } ?: 0L)).coerceAtLeast(0L)
+            val seconds = (totalSeconds - (baselines[packageName] ?: 0L)).coerceAtLeast(0L)
             if (seconds <= 0L) null else UsageBucket(
                 date = date, targetKind = "app", targetKey = packageName,
                 targetLabel = labels[packageName] ?: packageName,
@@ -469,6 +469,8 @@ class FocusSyncManager(
                 cached = cachedSnapshot,
                 usageDate = if (summaryDue) usageDate else null,
                 includeKnownTargets = knownTargetsDue,
+                canSkipUsageWhenUnchanged = !forceUsageRefresh && _todayUsageSnapshot.value?.date == usageDate,
+                canSkipCatalogWhenUnchanged = !forceUsageRefresh && _knownTargets.value.isNotEmpty(),
             )
                 ?: throw IllegalStateException("Could not load the server snapshot")
             // A sign-out/account switch can happen while the HTTP request is in flight.
@@ -489,8 +491,10 @@ class FocusSyncManager(
             cachedSnapshot = snapshot.copy(
                 usageSummary = null,
                 usageSummaryIncluded = false,
+                usageSummaryUnchanged = false,
                 knownTargets = null,
                 knownTargetsIncluded = false,
+                knownTargetsUnchanged = false,
             )
 
             // Clock-skew fix (item 3): anchor the hybrid clock on the freshest
@@ -695,7 +699,8 @@ class FocusSyncManager(
                 // the per-group usage cache for the accessibility enforcement fast path.
                 val groupsOutcome = syncTargetGroups(
                     convex, startedAt, snapshot.groupsState,
-                    snapshot.usageSummary, snapshot.usageSummaryIncluded, forceUsageRefresh, usageDate, accountId,
+                    snapshot.usageSummary, snapshot.usageSummaryIncluded,
+                    snapshot.usageSummaryUnchanged, forceUsageRefresh, usageDate, accountId,
                 )
                 pulled += groupsOutcome.pulled
                 pushed += groupsOutcome.pushed
@@ -1077,9 +1082,16 @@ class FocusSyncManager(
         }
     }
 
-    private fun usageBaseline(accountId: String, packageName: String): Long = try {
-        JSONObject(identityPrefs.getString("usage_baseline_$accountId", "{}") ?: "{}").optLong(packageName, 0L)
-    } catch (_: Exception) { 0L }
+    private fun usageBaselineMap(accountId: String): Map<String, Long> = try {
+        val obj = JSONObject(identityPrefs.getString("usage_baseline_$accountId", "{}") ?: "{}")
+        buildMap(obj.length()) {
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                put(k, obj.optLong(k, 0L))
+            }
+        }
+    } catch (_: Exception) { emptyMap() }
 
     private data class RecordPushOutcome(val pushed: Int, val failed: Boolean)
 
@@ -1222,6 +1234,7 @@ class FocusSyncManager(
         snapshotGroupsState: GroupsState?,
         snapshotUsageSummary: UsageSummary?,
         snapshotUsageSummaryIncluded: Boolean,
+        snapshotUsageSummaryUnchanged: Boolean,
         forceUsageRefresh: Boolean,
         usageDate: String,
         accountId: String,
@@ -1302,7 +1315,9 @@ class FocusSyncManager(
         }
 
         val summaryNow = System.currentTimeMillis()
-        if (forceUsageRefresh || snapshotUsageSummaryIncluded ||
+        if (!forceUsageRefresh && snapshotUsageSummaryUnchanged && _todayUsageSnapshot.value?.date == usageDate) {
+            lastUsageSummaryFetchAt = summaryNow
+        } else if (forceUsageRefresh || snapshotUsageSummaryIncluded ||
             _todayUsageSnapshot.value?.date != usageDate ||
             summaryNow - lastUsageSummaryFetchAt >= usageSummaryIntervalMs()) try {
                 val summary = if (snapshotUsageSummaryIncluded) snapshotUsageSummary
@@ -1380,6 +1395,10 @@ class FocusSyncManager(
     ) {
         val now = System.currentTimeMillis()
         if (now - lastKnownTargetsFetchAt < KNOWN_TARGETS_INTERVAL_MS) return
+        if (snapshot.knownTargetsUnchanged && _knownTargets.value.isNotEmpty()) {
+            lastKnownTargetsFetchAt = now
+            return
+        }
         val fetched = if (snapshot.knownTargetsIncluded) snapshot.knownTargets else convex.listKnownTargets()
         if (fetched == null) {
             android.util.Log.w("FocusSyncManager", "known-targets fetch unavailable; keeping the previous catalog")
@@ -1416,8 +1435,9 @@ class FocusSyncManager(
             return 0
         }
         val usage = UsageStatsRepository.getTodaySummary(appContext, maxApps = 100)
+        val baselines = usageBaselineMap(currentAccountId.orEmpty())
         val buckets = usage.topApps.mapNotNull { entry ->
-            val seconds = (entry.foregroundMinutes * 60L - usageBaseline(currentAccountId.orEmpty(), entry.packageName))
+            val seconds = (entry.foregroundMinutes * 60L - (baselines[entry.packageName] ?: 0L))
                 .coerceAtLeast(0L)
             if (seconds <= 0L) null else UsageBucket(
                 date = today(),

@@ -28,11 +28,17 @@ struct Store {
     locks: Vec<Lock>,
 }
 
-/// Thread-safe runtime. State is intentionally read from disk for every
-/// operation so startup helpers and app commands always observe fresh data.
+#[derive(Clone)]
+struct CachedStore {
+    stamp: Option<(Option<SystemTime>, u64)>,
+    store: Store,
+}
+
+/// Thread-safe runtime. State is cached in memory and revalidated cheaply via
+/// file metadata so repeated policy checks avoid re-reading and parsing JSON.
 pub struct UninstallGuardRuntime {
     path: PathBuf,
-    operation: Mutex<()>,
+    operation: Mutex<Option<CachedStore>>,
 }
 
 impl UninstallGuardRuntime {
@@ -40,7 +46,7 @@ impl UninstallGuardRuntime {
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self {
             path: path.into(),
-            operation: Mutex::new(()),
+            operation: Mutex::new(None),
         }
     }
 
@@ -53,11 +59,11 @@ impl UninstallGuardRuntime {
         approved_session_id: Option<&str>,
         approved_ends_at: Option<u64>,
     ) -> Result<(), String> {
-        let _guard = self
+        let mut guard = self
             .operation
             .lock()
             .map_err(|_| "uninstall guard lock poisoned".to_string())?;
-        let mut store = read_store(&self.path)?;
+        let mut store = read_store_cached(&self.path, &mut guard)?;
 
         // An explicit approval is a compare-and-clear operation. A missing
         // session or expiry can never clear a lock.
@@ -112,16 +118,25 @@ impl UninstallGuardRuntime {
             }
         }
 
-        write_store(&self.path, &store)
+        write_store(&self.path, &store)?;
+        *guard = Some(CachedStore {
+            stamp: file_stamp(&self.path),
+            store,
+        });
+        Ok(())
     }
 
     /// Returns true when any account has an active (or indefinite) lock.
     pub fn check(&self, now_ms: u64) -> Result<bool, String> {
-        let _guard = self
+        let mut guard = self
             .operation
             .lock()
             .map_err(|_| "uninstall guard lock poisoned".to_string())?;
-        check_path(&self.path, now_ms)
+        let store = read_store_cached(&self.path, &mut guard)?;
+        Ok(store.locks.iter().any(|lock| match lock.ends_at {
+            None => true,
+            Some(expiry) => expiry > now_ms,
+        }))
     }
 }
 
@@ -156,6 +171,24 @@ fn max_expiry(current: Option<u64>, incoming: Option<u64>) -> Option<u64> {
 
 fn expiry_rank(expiry: Option<u64>) -> u128 {
     expiry.map(u128::from).unwrap_or(u128::MAX)
+}
+
+fn file_stamp(path: &Path) -> Option<(Option<SystemTime>, u64)> {
+    fs::metadata(path)
+        .ok()
+        .map(|meta| (meta.modified().ok(), meta.len()))
+}
+
+fn read_store_cached(path: &Path, cache: &mut Option<CachedStore>) -> Result<Store, String> {
+    let stamp = file_stamp(path);
+    if let Some(entry) = cache.as_ref() {
+        if entry.stamp == stamp {
+            return Ok(entry.store.clone());
+        }
+    }
+    let store = read_store(path)?;
+    *cache = Some(CachedStore { stamp, store: store.clone() });
+    Ok(store)
 }
 
 fn read_store(path: &Path) -> Result<Store, String> {

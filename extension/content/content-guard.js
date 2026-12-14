@@ -27,7 +27,7 @@
       return;
     }
     inFlight = true;
-    let retryMs = 2000;
+    let retryMs = 5000;
     try {
       const url = location.href;
       if (/^(chrome|chrome-extension|about):/i.test(url)) {
@@ -39,6 +39,7 @@
         retryMs = 300;
         return;
       }
+      if (Number.isFinite(v.pollMs) && v.pollMs >= 1000) retryMs = v.pollMs;
       const isRestrictedSite = Boolean(v.restrictedSite);
       const youtubeFilter = enabledYoutubeFilter(v);
       const hasYoutubeFilter = youtubeFilter.rules.length > 0

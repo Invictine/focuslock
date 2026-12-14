@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 pub const WINDOW_LABEL: &str = "browser-repair";
-const WINDOW_URL: &str = "index.html#/browser-repair";
+const WINDOW_URL: &str = "browser-repair.html";
 // Allow two heartbeat intervals for startup and tab/window transitions.
 const NOTICE_GRACE_THRESHOLD_SECONDS: u64 = GRACE_MS / 1_000 - 4;
 
@@ -78,16 +78,22 @@ pub fn foreground_target(app: &AppHandle) -> Option<isize> {
     }
 }
 
-/// Reflect the latest repair state in the warning window. Failure to show or
-/// hide the notice never pauses the native timer or affects the close request.
+/// Reflect the latest repair state in the warning window. Lazily creates the
+/// helper WebView2 only when an active warning must be displayed so healthy
+/// sessions keep zero helper-webview memory overhead.
 pub fn sync_window(app: &AppHandle, repair: Option<(isize, &BrowserRepairState)>) {
-    let Some(window) = app.get_webview_window(WINDOW_LABEL) else {
-        return;
-    };
     let visible = app
         .try_state::<BrowserRepairRuntime>()
         .and_then(|runtime| runtime.notice_visibility.lock().ok().map(|mut latch| latch.update(repair)))
         .unwrap_or_else(|| NoticeVisibility::default().update(repair));
+    let Some(window) = (if visible {
+        app.get_webview_window(WINDOW_LABEL)
+            .or_else(|| build_browser_warning_window(app).ok())
+    } else {
+        app.get_webview_window(WINDOW_LABEL)
+    }) else {
+        return;
+    };
     if visible {
         #[cfg(windows)]
         if let Ok(hwnd) = window.hwnd() {

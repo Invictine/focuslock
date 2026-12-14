@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.os.IBinder
+import android.os.PowerManager
 import android.app.NotificationManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -30,10 +31,17 @@ class AppMonitorForegroundService : Service() {
     // (every MainActivity.onCreate) and must not stack duplicate collectors.
     private var updateJob: Job? = null
     private var tickTickSyncJob: Job? = null
+    @Volatile
+    private var powerManager: PowerManager? = null
+    @Volatile
+    private var lastNotificationText: String? = null
+    @Volatile
+    private var lastHomeEnforcementAllowed: Boolean? = null
 
     override fun onCreate() {
         super.onCreate()
         notificationManager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        powerManager = getSystemService(POWER_SERVICE) as? PowerManager
         notificationPendingIntent = PendingIntent.getActivity(
             this,
             0,
@@ -45,20 +53,29 @@ class AppMonitorForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(NOTIFICATION_ID, buildNotification("Checking FocusLock status"))
+        val initialText = lastNotificationText ?: "Checking FocusLock status"
+        startForeground(NOTIFICATION_ID, buildNotification(initialText))
+        lastNotificationText = initialText
 
         if (updateJob?.isActive != true) {
             updateJob = scope.launch(Dispatchers.IO) {
                 while (true) {
+                    val interactive = powerManager?.isInteractive != false
                     val seconds = FocusLockApplication.instance.creditBankRepository.liveBalanceSeconds.first()
                     // Null means the location check failed. Keep the ordinary status then;
                     // do not claim the user is away when the device cannot tell.
-                    val homeEnforcementAllowed = try {
-                        FocusLockApplication.instance.homeLocationRepository.shouldEnforceNow()
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        null
+                    val homeEnforcementAllowed = if (!interactive) {
+                        lastHomeEnforcementAllowed
+                    } else {
+                        try {
+                            FocusLockApplication.instance.homeLocationRepository.shouldEnforceNow().also {
+                                lastHomeEnforcementAllowed = it
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
                     }
                     val locked = seconds <= 0
                     val minutes = (seconds.coerceAtLeast(0)) / 60
@@ -70,8 +87,10 @@ class AppMonitorForegroundService : Service() {
                     } else {
                         "Screen Time Locked! Complete work in TickTick to unlock."
                     }
-                    val notification = buildNotification(text)
-                    notificationManager.notify(NOTIFICATION_ID, notification)
+                    if (text != lastNotificationText) {
+                        lastNotificationText = text
+                        notificationManager.notify(NOTIFICATION_ID, buildNotification(text))
+                    }
                     delay(NOTIFY_THROTTLE_MS)
                 }
             }

@@ -1138,7 +1138,20 @@ function snapshotSignature(next: NativeSnapshot): string {
   });
 }
 
-function useNativeTracking() {
+function usePageVisible(): boolean {
+  const [visible, setVisible] = useState(() =>
+    typeof document === "undefined" ? true : document.visibilityState !== "hidden",
+  );
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onChange = () => setVisible(document.visibilityState !== "hidden");
+    document.addEventListener("visibilitychange", onChange);
+    return () => document.removeEventListener("visibilitychange", onChange);
+  }, []);
+  return visible;
+}
+
+function useNativeTracking(pageVisible: boolean) {
   const [snapshot, setSnapshot] = useState<NativeSnapshot | null>(null);
   const [status, setStatus] = useState<NativeStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1188,27 +1201,27 @@ function useNativeTracking() {
 
   useEffect(() => {
     refresh();
-    // get_tracker_status is a couple of mutex reads on the Rust side, so it
-    // keeps the tighter 3s cadence; the snapshot (full sorted usage) polls
-    // at 5s.
+    if (!pageVisible) return;
+    // Pause UI snapshot/status polling while minimized to tray; refresh immediately
+    // on return and poll at reduced frequency while the window is open.
     const snapshotId = window.setInterval(() => {
       if (!tauriAvailable()) return;
       invoke<NativeSnapshot>("get_tracking_snapshot")
         .then(applySnapshot)
         .then(() => setError(null))
         .catch((e) => setError(`Tracker unavailable: ${String(e)}`));
-    }, 5000);
+    }, 10000);
     const statusId = window.setInterval(() => {
       if (!tauriAvailable()) return;
       invoke<NativeStatus>("get_tracker_status")
         .then(applyStatus)
         .catch((e) => setError(`Tracker unavailable: ${String(e)}`));
-    }, 3000);
+    }, 8000);
     return () => {
       window.clearInterval(snapshotId);
       window.clearInterval(statusId);
     };
-  }, [refresh, applySnapshot, applyStatus]);
+  }, [pageVisible, refresh, applySnapshot, applyStatus]);
   return { snapshot, status, error, refresh };
 }
 
@@ -1349,13 +1362,14 @@ function DesktopApp() {
     "overview" | "connections" | "routine" | "protection" | "preferences" | null
   >(null);
   const [accountReturnToSettings, setAccountReturnToSettings] = useState(false);
-  const { snapshot, status, error: trackerError, refresh } = useNativeTracking();
+  const pageVisible = usePageVisible();
+  const { snapshot, status, error: trackerError, refresh } = useNativeTracking(pageVisible);
   const configuration: any = useQuery(syncApi.getConfiguration, EMPTY_ARGS);
   const nuke: any = useQuery(api.nuke.getNuke, EMPTY_ARGS);
   const nativeState: any = useQuery(syncApi.getState, EMPTY_ARGS);
   const history: any = useQuery(
     syncApi.getHistory,
-    tab === "focus" || tab === "settings" ? EMPTY_ARGS : "skip",
+    pageVisible && (tab === "focus" || tab === "settings") ? EMPTY_ARGS : "skip",
   );
   // Keep the large configuration subscription separate from frequently changing
   // credit state. History stays active on Focus & Settings for deduping TickTick sync.
@@ -1426,7 +1440,14 @@ function DesktopApp() {
       toDate: todayKey,
     };
   }, [usageRange, todayKey]);
-  const usage: any = useQuery(syncApi.getUsageSummary, tab === "focus" ? usageArgs : "skip");
+  const usage: any = useQuery(syncApi.getUsageSummary, pageVisible && tab === "focus" ? usageArgs : "skip");
+  const groups: TargetGroup[] | undefined = useQuery(
+    syncApi.listGroups,
+    EMPTY_ARGS,
+  ) as any;
+  const needsTodayUsageEnforcement = pageVisible
+    || Boolean(groups?.some((g) => g.limitEnabled !== false && (g.dailyLimitMinutes ?? 0) > 0))
+    || Boolean(configuration?.limits?.some((l: any) => (l.dailyLimitMinutes ?? 0) > 0));
   // Enforcement must NOT follow the range selector: limits are daily, so this
   // stays today-scoped (Convex dedupes it with the "today" range above).
   const todayUsageArgs = useMemo(
@@ -1435,11 +1456,7 @@ function DesktopApp() {
   );
   const todayUsage: UsageSummary | undefined = useQuery(
     syncApi.getUsageSummary,
-    todayUsageArgs,
-  ) as any;
-  const groups: TargetGroup[] | undefined = useQuery(
-    syncApi.listGroups,
-    EMPTY_ARGS,
+    needsTodayUsageEnforcement ? todayUsageArgs : "skip",
   ) as any;
   // All-time, all-device target enumeration for the group picker. This is the
   // only source that can surface a target tracked solely on another device
@@ -1447,11 +1464,11 @@ function DesktopApp() {
   // deployments / while signed out — the picker falls back to local sources.
   const knownTargets: KnownTarget[] | undefined = useQuery(
     syncApi.listKnownTargets,
-    tab === "focus" || tab === "boundaries" ? EMPTY_ARGS : "skip",
+    pageVisible && (tab === "focus" || tab === "boundaries") ? EMPTY_ARGS : "skip",
   ) as any;
   const devices: any[] | undefined = useQuery(
     syncApi.listDevices,
-    tab === "focus" || tab === "account" ? EMPTY_ARGS : "skip",
+    pageVisible && (tab === "focus" || tab === "account") ? EMPTY_ARGS : "skip",
   );
   const accountKey = auth.user?.id || null;
   const uninstallGuardError = useStrictUninstallGuard(accountKey, configuration?.prefs);

@@ -787,7 +787,7 @@ impl TrackerRuntime {
                         }
                     }
                     samples_since_save += 1;
-                    if samples_since_save >= (5_000 / config.sample_interval_ms).max(1) {
+                    if samples_since_save >= (30_000 / config.sample_interval_ms).max(1) {
                         samples_since_save = 0;
                         // Persist only when `record` actually changed data, not
                         // on a fixed timer. On failure the dirty flag stays set
@@ -1346,7 +1346,7 @@ fn persist_store(path: &Path, store: &TrackingStore) -> Result<(), String> {
         fs::create_dir_all(parent)
             .map_err(|e| format!("Could not create tracking data directory: {e}"))?
     }
-    let bytes = serde_json::to_vec_pretty(store)
+    let bytes = serde_json::to_vec(store)
         .map_err(|e| format!("Could not encode tracking data: {e}"))?;
     let temporary = path.with_extension(format!("{}.tmp", Uuid::new_v4()));
     let result = (|| {
@@ -1821,5 +1821,69 @@ mod tests {
         let store: TrackingStore = serde_json::from_value(value).unwrap();
         assert!(!store.browser_protection_enabled);
         assert!(!store.browser_protection_active());
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_hot_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("activity-bench.json");
+        let mut store = TrackingStore::new();
+        for d in 0..30 {
+            for k in 0..30 {
+                let date = format!("2026-11-{:02}", (d % 28) + 1);
+                let key = format!("{date}:app:app-{k}.exe");
+                store.usage.insert(
+                    key,
+                    UsageEntry {
+                        date,
+                        app_id: format!("app-{k}.exe"),
+                        app_name: format!("App {k}"),
+                        browser_domain: None,
+                        active_seconds: 120 + k,
+                        device_id: "win-bench".into(),
+                        device_name: "Bench PC".into(),
+                        platform: "windows".into(),
+                    },
+                );
+            }
+        }
+
+        // 1. Measure persist_store (20 iterations)
+        let persist_start = std::time::Instant::now();
+        for _ in 0..20 {
+            persist_store(&path, &store).unwrap();
+        }
+        let persist_ms = persist_start.elapsed().as_secs_f64() * 1000.0;
+        let persisted_bytes = fs::metadata(&path).unwrap().len();
+
+        // 2. Measure snapshot() when usage_generation changes vs unchanged
+        let runtime = TrackerRuntime::load(path).unwrap();
+        let snap_unchanged_start = std::time::Instant::now();
+        for _ in 0..200 {
+            let _ = runtime.snapshot().unwrap();
+        }
+        let snap_unchanged_ms = snap_unchanged_start.elapsed().as_secs_f64() * 1000.0;
+
+        let snap_dirty_start = std::time::Instant::now();
+        for _ in 0..200 {
+            runtime.store.lock().unwrap().usage_generation += 1;
+            let _ = runtime.snapshot().unwrap();
+        }
+        let snap_dirty_ms = snap_dirty_start.elapsed().as_secs_f64() * 1000.0;
+
+        // 3. Measure UninstallGuardRuntime::check (200 iterations)
+        let guard_path = dir.path().join("strict-uninstall-v1.json");
+        let guard = crate::uninstall_guard::UninstallGuardRuntime::new(guard_path);
+        let guard_start = std::time::Instant::now();
+        for _ in 0..200 {
+            let _ = guard.check(1_700_000_000_000);
+        }
+        let guard_ms = guard_start.elapsed().as_secs_f64() * 1000.0;
+
+        println!(
+            "RUST_BENCH {{\"persist20Ms\":{:.2},\"persistedBytes\":{},\"snapUnchanged200Ms\":{:.2},\"snapDirty200Ms\":{:.2},\"uninstallCheck200Ms\":{:.2}}}",
+            persist_ms, persisted_bytes, snap_unchanged_ms, snap_dirty_ms, guard_ms
+        );
     }
 }

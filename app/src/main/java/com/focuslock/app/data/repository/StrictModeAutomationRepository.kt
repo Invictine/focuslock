@@ -87,7 +87,7 @@ class StrictModeAutomationRepository(
         if (timedCommitmentActive() || isActivationActiveNow()) return
         val next = currentPlaces().filterNot { it.id == id }
         context.strictAutomationStore.edit { it[Keys.PLACES] = json.encodeToString(next) }
-        _places.value = next
+        _places.value = next; loaded = true
     }
     suspend fun upsertRecurringWindow(rule: StrictRecurringWindow) {
         if (timedCommitmentActive() || isActivationActiveNow()) return
@@ -104,7 +104,7 @@ class StrictModeAutomationRepository(
         if (timedCommitmentActive() || isActivationActiveNow()) return
         val next = currentWindows().filterNot { it.id == id }
         context.strictAutomationStore.edit { it[Keys.WINDOWS] = json.encodeToString(next) }
-        _windows.value = next
+        _windows.value = next; loaded = true
     }
 
     /** True when the current local time is in a configured window or place. */
@@ -118,8 +118,8 @@ class StrictModeAutomationRepository(
     suspend fun activeScheduleEnd(now: ZonedDateTime = ZonedDateTime.now()): Long =
         activeWindowEndAt(currentWindows(), now)
 
-    private suspend fun currentPlaces(): List<StrictPlaceRule> = placesFlow.first()
-    private suspend fun currentWindows(): List<StrictRecurringWindow> = recurringWindowsFlow.first()
+    private suspend fun currentPlaces(): List<StrictPlaceRule> = if (loaded) _places.value else placesFlow.first()
+    private suspend fun currentWindows(): List<StrictRecurringWindow> = if (loaded) _windows.value else recurringWindowsFlow.first()
     private fun decodePlaces(raw: String?): List<StrictPlaceRule> = try { if (raw.isNullOrBlank()) emptyList() else json.decodeFromString(raw) } catch (_: Exception) { emptyList() }
     private fun decodeWindows(raw: String?): List<StrictRecurringWindow> = try { if (raw.isNullOrBlank()) emptyList() else json.decodeFromString(raw) } catch (_: Exception) { emptyList() }
 

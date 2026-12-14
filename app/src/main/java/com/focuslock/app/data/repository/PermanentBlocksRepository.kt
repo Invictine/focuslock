@@ -219,22 +219,59 @@ class PermanentBlocksRepository(private val context: Context) {
     private fun namesToJson(names: Map<String, String>): String = JSONObject(names).toString()
 
     companion object {
+        private const val PROTECTED_CACHE_TTL_MS = 30_000L
+
+        private data class ProtectedDynamicCache(
+            val contextRef: java.lang.ref.WeakReference<Context>,
+            val fetchedAtMs: Long,
+            val ownPackage: String,
+            val dynamicPackages: Set<String>,
+        )
+
+        @Volatile
+        private var protectedCache: ProtectedDynamicCache? = null
+
+        private fun resolveDynamicProtected(context: Context): Set<String> {
+            val cacheKey = runCatching { context.applicationContext ?: context }.getOrNull() ?: context
+            val now = System.currentTimeMillis()
+            val cached = protectedCache
+            if (cached != null &&
+                cached.contextRef.get() === cacheKey &&
+                now - cached.fetchedAtMs < PROTECTED_CACHE_TTL_MS
+            ) {
+                return cached.dynamicPackages
+            }
+            val dynamic = HashSet<String>(8)
+            dynamic.addAll(DeviceAccessPolicy.keyboardPackages(context))
+            val pm = runCatching { context.packageManager }.getOrNull()
+            pm?.resolveActivity(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY
+            )?.activityInfo?.packageName?.takeIf { it.isNotBlank() }?.let { dynamic.add(it) }
+            try {
+                (context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager)
+                    ?.defaultDialerPackage?.takeIf { it.isNotBlank() }?.let { dynamic.add(it) }
+            } catch (_: SecurityException) { }
+            protectedCache = ProtectedDynamicCache(
+                contextRef = java.lang.ref.WeakReference(cacheKey),
+                fetchedAtMs = now,
+                ownPackage = runCatching { context.packageName }.getOrNull().orEmpty(),
+                dynamicPackages = dynamic,
+            )
+            return dynamic
+        }
+
         /** Packages which must never be permanently blocked because they are recovery paths. */
         fun isProtectedPackage(context: Context, packageName: String): Boolean {
             if (com.focuslock.app.service.AppUpdateAccessPolicy.isUpdateApp(packageName)) return true
-            if (DeviceAccessPolicy.isExempt(context, packageName) || packageName == "com.android.dialer" ||
-                packageName == "com.google.android.dialer" || packageName == "com.samsung.android.dialer") return true
-            val pm = context.packageManager
-            val launcher = pm.resolveActivity(
-                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY
-            )?.activityInfo?.packageName
-            if (packageName == launcher) return true
-            val defaultDialer = try {
-                (context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager)?.defaultDialerPackage
-            } catch (_: SecurityException) { null }
-            if (packageName == defaultDialer) return true
-            return packageName == "com.android.packageinstaller" ||
+            if (packageName == "com.android.dialer" ||
+                packageName == "com.google.android.dialer" ||
+                packageName == "com.samsung.android.dialer" ||
+                packageName == "com.android.packageinstaller" ||
                 packageName == "com.google.android.packageinstaller"
+            ) return true
+            val own = runCatching { context.packageName }.getOrNull().orEmpty()
+            if (DeviceAccessPolicy.isExempt(packageName, own, emptySet())) return true
+            return packageName in resolveDynamicProtected(context)
         }
     }
 }

@@ -82,10 +82,12 @@ class StrictAccessRepository(
     private val store = preferencesStore ?: appContext.strictAccessStore
     private val key = stringPreferencesKey("state")
     private val json = Json { ignoreUnknownKeys = true }
+    @Volatile private var cachedAccess: SavedAccess? = null
     private fun decode(raw: String?) = runCatching { raw?.let { json.decodeFromString<SavedAccess>(it) } }.getOrNull() ?: SavedAccess()
-    val configFlow: Flow<StrictAccessConfig> = store.data.map { decode(it[key]).config }
-    suspend fun getConfig(): StrictAccessConfig = configFlow.first()
-    suspend fun ownerAccountId(): String? = decode(store.data.first()[key]).accountId
+    private fun updateCache(state: SavedAccess): SavedAccess { cachedAccess = state; return state }
+    val configFlow: Flow<StrictAccessConfig> = store.data.map { updateCache(decode(it[key])).config }
+    suspend fun getConfig(): StrictAccessConfig = cachedAccess?.config ?: updateCache(decode(store.data.first()[key])).config
+    suspend fun ownerAccountId(): String? = cachedAccess?.accountId ?: updateCache(decode(store.data.first()[key])).accountId
 
     suspend fun save(config: StrictAccessConfig, pin: String? = null, accountId: String? = null) {
         require(config.selectedMethods.isNotEmpty() && config.selectedMethods.size == (config.methods?.distinct()?.size ?: 1) && config.cooldownMinutes in 2..10)
@@ -105,6 +107,7 @@ class StrictAccessRepository(
             }
             require("pin" !in next.config.selectedMethods || next.config.hasPin) { "Set a PIN first." }
             prefs[key] = json.encodeToString(next)
+            updateCache(next)
         }
     }
 
@@ -118,9 +121,11 @@ class StrictAccessRepository(
             if (active() && (previous.accountId != accountId ||
                     (config != previous.config && !isProtectionStrengthening(previous.config, config)))) return@edit
             if (previous.accountId == accountId && config.revision < previous.config.revision) return@edit
-            prefs[key] = json.encodeToString(SavedAccess(config, accountId,
+            val next = SavedAccess(config, accountId,
                 previous.pinSalt.takeIf { previous.accountId == accountId }, previous.pinHash.takeIf { previous.accountId == accountId },
-                previous.cooldownEndsAt, previous.commitmentEndsAt, previous.failures, previous.blockedUntil))
+                previous.cooldownEndsAt, previous.commitmentEndsAt, previous.failures, previous.blockedUntil)
+            prefs[key] = json.encodeToString(next)
+            updateCache(next)
         }
     }
 
@@ -139,15 +144,21 @@ class StrictAccessRepository(
                 "pin" -> {
                     check(now >= state.blockedUntil) { "Too many PIN attempts. Wait five minutes." }
                     val matches = state.pinSalt != null && state.pinHash != null && MessageDigest.isEqual(digest(pin, state.pinSalt).toByteArray(), state.pinHash.toByteArray())
-                    if (matches) { availableAt = now; prefs[key] = json.encodeToString(state.copy(failures = 0, blockedUntil = 0)) }
-                    else {
+                    val updated = if (matches) {
+                        availableAt = now
+                        state.copy(failures = 0, blockedUntil = 0)
+                    } else {
                         val failures = state.failures + 1
-                        prefs[key] = json.encodeToString(state.copy(failures = if (failures >= 5) 0 else failures, blockedUntil = if (failures >= 5) now + 300_000 else 0))
+                        state.copy(failures = if (failures >= 5) 0 else failures, blockedUntil = if (failures >= 5) now + 300_000 else 0)
                     }
+                    prefs[key] = json.encodeToString(updated)
+                    updateCache(updated)
                 }
                 "cooldown" -> {
                     availableAt = if (state.commitmentEndsAt == endsAt && state.cooldownEndsAt > 0) state.cooldownEndsAt else now + config.cooldownMinutes * 60_000L
-                    prefs[key] = json.encodeToString(state.copy(commitmentEndsAt = endsAt, cooldownEndsAt = availableAt))
+                    val updated = state.copy(commitmentEndsAt = endsAt, cooldownEndsAt = availableAt)
+                    prefs[key] = json.encodeToString(updated)
+                    updateCache(updated)
                 }
                 else -> error("Wait until the timer or schedule ends, or use your approval contact.")
             }

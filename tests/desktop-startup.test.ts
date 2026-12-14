@@ -29,7 +29,6 @@ describe("desktop startup ordering", () => {
     ];
     const builders = [
       "blocker::build_blocker_window",
-      "browser_warning::build_browser_warning_window",
       "tauri::WebviewWindowBuilder::from_config",
     ];
 
@@ -47,6 +46,10 @@ describe("desktop startup ordering", () => {
       ...builders.map((text) => setup.indexOf(text)),
     );
     expect(lastRegistration).toBeLessThan(firstBuilder);
+    const repairBuilder = setup.indexOf("browser_warning::build_browser_warning_window");
+    if (repairBuilder !== -1) {
+      expect(lastRegistration).toBeLessThan(repairBuilder);
+    }
   });
 
   it("starts tracking only after runtime registration and startup helpers are created", () => {
@@ -61,9 +64,14 @@ describe("desktop startup ordering", () => {
       "app.manage(browser_warning::BrowserRepairRuntime::default())",
       "app.manage(runtime)",
       "blocker::build_blocker_window",
-      "browser_warning::build_browser_warning_window",
     ]) {
-      expect(setup!.indexOf(text)).toBeLessThan(start);
+      const idx = setup!.indexOf(text);
+      expect(idx).toBeGreaterThan(-1);
+      expect(idx).toBeLessThan(start);
+    }
+    const repairIdx = setup!.indexOf("browser_warning::build_browser_warning_window");
+    if (repairIdx !== -1) {
+      expect(repairIdx).toBeLessThan(start);
     }
     expect(mainSource).toContain("tauri::WebviewWindowBuilder::from_config");
   });

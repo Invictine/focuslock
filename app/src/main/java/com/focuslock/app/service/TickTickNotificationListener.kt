@@ -12,11 +12,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.util.regex.Pattern
 
@@ -28,6 +31,7 @@ import java.util.regex.Pattern
 class TickTickNotificationListener : NotificationListenerService() {
 
     private var listenerScope: CoroutineScope? = null
+    private val refreshRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val refreshReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == ACTION_CREDIT_UPDATED) refreshBlockedNotifications()
@@ -43,20 +47,27 @@ class TickTickNotificationListener : NotificationListenerService() {
         refreshBlockedNotifications()
         val app = FocusLockApplication.instance
         listenerScope!!.launch {
+            @OptIn(kotlinx.coroutines.FlowPreview::class)
+            refreshRequests.debounce(100L).collect {
+                runRefreshBlockedNotifications()
+            }
+        }
+        listenerScope!!.launch {
             merge(
                 app.frogRepository.frogStateFlow.map { Unit },
                 app.settingsRepository.blockedAppsFlow.map { Unit },
                 app.settingsRepository.strictModeFlow.map { Unit },
                 app.blockSchedulesRepository.schedulesFlow.map { Unit },
                 app.permanentBlocksRepository.packagesFlow.map { Unit },
-                app.creditBankRepository.liveBalanceSeconds.map { Unit },
+                // BlockedNotificationPolicy only depends on whether balance > 0; avoid sweeping every second during drain ticks.
+                app.creditBankRepository.liveBalanceSeconds.map { it > 0L }.distinctUntilChanged().map { Unit },
                 app.settingsRepository.nukeActiveFlow.map { Unit },
                 app.homeLocationRepository.homeOnlyFlow.map { Unit },
                 app.targetGroupsRepository.groups.map { Unit },
             ).collect { refreshBlockedNotifications() }
         }
         listenerScope!!.launch {
-            while (isActive) { delay(30_000); refreshBlockedNotifications() }
+            while (isActive) { delay(60_000); refreshBlockedNotifications() }
         }
     }
 
@@ -82,10 +93,12 @@ class TickTickNotificationListener : NotificationListenerService() {
     }
 
     private fun refreshBlockedNotifications() {
-        listenerScope?.launch {
-            val state = runCatching { FocusLockApplication.instance.frogRepository.currentState() }.getOrNull() ?: return@launch
-            runCatching { activeNotifications.orEmpty() }.getOrDefault(emptyArray()).forEach { cancelIfBlocked(it, state) }
-        }
+        refreshRequests.tryEmit(Unit)
+    }
+
+    private suspend fun runRefreshBlockedNotifications() {
+        val state = runCatching { FocusLockApplication.instance.frogRepository.currentState() }.getOrNull() ?: return
+        runCatching { activeNotifications.orEmpty() }.getOrDefault(emptyArray()).forEach { cancelIfBlocked(it, state) }
     }
 
     private suspend fun cancelIfBlocked(sbn: StatusBarNotification, state: com.focuslock.app.data.model.FrogState? = null) {

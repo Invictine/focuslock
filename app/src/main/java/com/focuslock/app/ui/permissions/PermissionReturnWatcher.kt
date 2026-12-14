@@ -6,6 +6,7 @@ import android.util.Log
 import com.focuslock.app.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -41,11 +42,13 @@ object PermissionReturnWatcher {
     private var cachedAtMs: Long = 0L
     @Volatile
     private var cacheLoaded = false
+    private val pendingSignal = Channel<Unit>(Channel.CONFLATED)
 
     fun markPending(context: Context, kind: PermissionKind) {
         cachedKind = kind
         cachedAtMs = System.currentTimeMillis()
         cacheLoaded = true
+        pendingSignal.trySend(Unit)
         try {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString(KEY_KIND, kind.name)
@@ -123,7 +126,7 @@ object PermissionReturnWatcher {
         while (isActive) {
             val kind = pending(appContext)
             if (kind == null) {
-                delay(IDLE_POLL_MS)
+                pendingSignal.receive()
             } else if (PermissionHelper.isGranted(appContext, kind)) {
                 bringToFrontIfPending(appContext)
             } else {

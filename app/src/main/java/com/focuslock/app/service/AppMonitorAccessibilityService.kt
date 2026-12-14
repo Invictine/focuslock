@@ -100,6 +100,8 @@ class AppMonitorAccessibilityService : AccessibilityService() {
     private val windowClasses = mutableMapOf<Int, Pair<String, String?>>()
     private val popupShield by lazy { PopupBlockShield(this) }
     private var windowTickerJob: Job? = null
+    @Volatile
+    private var popupShieldActiveOrMultiWindow = false
     private var windowReconcileJob: Job? = null
     private val popupDomains = mutableMapOf<Int, Pair<String, String>>()
 
@@ -393,8 +395,15 @@ class AppMonitorAccessibilityService : AccessibilityService() {
         windowTickerJob?.cancel()
         windowTickerJob = serviceScope.launch(Dispatchers.Main) {
             while (isActive) {
-                requestWindowReconciliation()
-                delay(1_000L)
+                val interactive = isScreenInteractive()
+                if (interactive) {
+                    requestWindowReconciliation()
+                    delay(if (popupShieldActiveOrMultiWindow) 1_000L else 3_000L)
+                } else {
+                    popupShield.clear()
+                    popupShieldActiveOrMultiWindow = false
+                    delay(5_000L)
+                }
             }
         }
         homeLocationJob?.cancel()
@@ -608,7 +617,7 @@ class AppMonitorAccessibilityService : AccessibilityService() {
         if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
             val appWindows = readInteractiveAppWindows()
             refreshForegroundWindow(appWindows)
-            enforceStrictSplitScreenIfNeeded()
+            enforceStrictSplitScreenIfNeeded(appWindows)
             requestWindowReconciliation()
             InteractiveWindowPolicy.foreground(appWindows)?.packageName
                 ?.takeIf { it in RemovalAttemptPolicy.promptPackages }
@@ -667,7 +676,7 @@ class AppMonitorAccessibilityService : AccessibilityService() {
             val appWindows = readInteractiveAppWindows()
             val foreground = InteractiveWindowPolicy.foreground(appWindows)
             refreshForegroundWindow(appWindows)
-            enforceStrictSplitScreenIfNeeded()
+            enforceStrictSplitScreenIfNeeded(appWindows)
             requestWindowReconciliation()
             // A background popup or Samsung caption event is not a foreground switch.
             if (foreground != null && foreground.packageName != eventPackage) return
@@ -906,12 +915,15 @@ class AppMonitorAccessibilityService : AccessibilityService() {
         popupDomains.keys.retainAll(ids)
         windowClasses.keys.retainAll(ids)
         val decisions = mutableMapOf<Int, String>()
+        val appWindowCount = snapshot.count { it.isAppWindow }
+        var anyMultiWindow = false
         for (window in snapshot) {
             if (!window.isAppWindow) continue
             if (window.packageName == applicationContext.packageName || FrogAppPolicy.isHome(this, window.packageName)) continue
             val screen = displayBounds(window.displayId)
             if (!InteractiveWindowPolicy.isMultiWindow(window, snapshot, screen) ||
                 InteractiveWindowPolicy.exposedBounds(window, snapshot, screen).isEmpty()) continue
+            anyMultiWindow = true
             val windowClass = windowClasses[window.id]?.takeIf { it.first == window.packageName }?.second
             val appDecision = withContext(Dispatchers.Default) { appWindowDecision(window.packageName, windowClass) }
             var reason = blockReasonForDecision(appDecision)
@@ -922,6 +934,7 @@ class AppMonitorAccessibilityService : AccessibilityService() {
             }
             if (reason != null) decisions[window.id] = reason
         }
+        popupShieldActiveOrMultiWindow = anyMultiWindow || appWindowCount > 1
         // The first snapshot found no windows to shield. Clear any stale overlays
         // immediately and skip the second full accessibility-window scan, which is
         // otherwise repeated every second even on the normal single-window path.
@@ -1097,7 +1110,6 @@ class AppMonitorAccessibilityService : AccessibilityService() {
             // decision launches the FocusLock blocker with this strict reason.
             if (reason == StrictProtectionPolicy.BLOCK_SETTINGS) return@launch
             if (!isCurrentWindow(packageName, windowClass)) return@launch
-            if (strictWindowBlockReason(packageName, windowClass) != reason) return@launch
             if (!allowStrictEnforcementNow(reason)) return@launch
             when (reason) {
                 StrictProtectionPolicy.BLOCK_RECENTS -> {
@@ -1108,7 +1120,7 @@ class AppMonitorAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun enforceStrictSplitScreenIfNeeded() {
+    private fun enforceStrictSplitScreenIfNeeded(prefetchedWindows: List<InteractiveAppWindow>? = null) {
         strictSplitProtectionJob?.cancel()
         strictSplitProtectionJob = serviceScope.launch(Dispatchers.Main.immediate) {
             val app = FocusLockApplication.instance
@@ -1123,7 +1135,7 @@ class AppMonitorAccessibilityService : AccessibilityService() {
             catch (_: Exception) { false }
             if (!active) return@launch
 
-            val appWindows = readInteractiveAppWindows()
+            val appWindows = prefetchedWindows ?: readInteractiveAppWindows()
             val strictWindows = appWindows.map { window ->
                 StrictWindow(
                     packageName = window.packageName,

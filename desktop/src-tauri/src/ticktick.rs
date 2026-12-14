@@ -135,11 +135,16 @@ fn now_epoch_ms() -> i64 {
 }
 
 fn http_client() -> Result<Client, String> {
-    Client::builder()
-        .timeout(Duration::from_secs(15))
-        .user_agent("FocusLock-Desktop/0.7")
-        .build()
-        .map_err(|err| format!("Could not build HTTP client: {err}"))
+    static CLIENT: std::sync::OnceLock<Result<Client, String>> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            Client::builder()
+                .timeout(Duration::from_secs(15))
+                .user_agent("FocusLock-Desktop/0.7")
+                .build()
+                .map_err(|err| format!("Could not build HTTP client: {err}"))
+        })
+        .clone()
 }
 
 fn build_authorize_url(client_id: &str, redirect_uri: &str, state: &str) -> Result<String, String> {

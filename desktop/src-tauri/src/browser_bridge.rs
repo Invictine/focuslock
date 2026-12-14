@@ -214,6 +214,10 @@ pub fn read_window_health(
     let Ok(entries) = fs::read_dir(directory) else {
         return false;
     };
+    type LeaseStamp = (Option<std::time::SystemTime>, u64, BrowserLease);
+    static LEASE_CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, LeaseStamp>>> =
+        std::sync::OnceLock::new();
+    let cache = LEASE_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
     for entry in entries.flatten().take(MAX_WINDOWS) {
         let Ok(metadata) = entry.metadata() else {
             continue;
@@ -221,22 +225,39 @@ pub fn read_window_health(
         if !metadata.is_file() || metadata.len() > MAX_LEASE_FILE_BYTES {
             continue;
         }
-        let Ok(file) = fs::File::open(entry.path()) else {
-            continue;
-        };
-        let mut bytes =
-            Vec::with_capacity((metadata.len() as usize).min(MAX_LEASE_FILE_BYTES as usize));
-        if std::io::Read::take(file, MAX_LEASE_FILE_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .is_err()
-        {
-            continue;
-        }
-        if bytes.len() as u64 > MAX_LEASE_FILE_BYTES {
-            continue;
-        }
-        let Ok(lease) = serde_json::from_slice::<BrowserLease>(&bytes) else {
-            continue;
+        let path = entry.path();
+        let stamp = (metadata.modified().ok(), metadata.len());
+        let cached_lease = cache
+            .lock()
+            .ok()
+            .and_then(|guard| guard.get(&path).and_then(|(m, l, lease)| (*m == stamp.0 && *l == stamp.1).then(|| lease.clone())));
+        let lease = if let Some(lease) = cached_lease {
+            lease
+        } else {
+            let Ok(file) = fs::File::open(&path) else {
+                continue;
+            };
+            let mut bytes =
+                Vec::with_capacity((metadata.len() as usize).min(MAX_LEASE_FILE_BYTES as usize));
+            if std::io::Read::take(file, MAX_LEASE_FILE_BYTES + 1)
+                .read_to_end(&mut bytes)
+                .is_err()
+            {
+                continue;
+            }
+            if bytes.len() as u64 > MAX_LEASE_FILE_BYTES {
+                continue;
+            }
+            let Ok(lease) = serde_json::from_slice::<BrowserLease>(&bytes) else {
+                continue;
+            };
+            if let Ok(mut guard) = cache.lock() {
+                if guard.len() >= 256 {
+                    guard.clear();
+                }
+                guard.insert(path, (stamp.0, stamp.1, lease.clone()));
+            }
+            lease
         };
         let age = now_ms.checked_sub(lease.updated_at_ms);
         if lease.browser_pid == pid
@@ -262,8 +283,14 @@ pub fn read_window_health(
 /// Chromium browsers. The manifest lives beside FocusLock's app data.
 #[cfg(windows)]
 pub fn register_host(data_dir: &Path) -> Result<(), String> {
-    use std::{os::windows::process::CommandExt, process::Command};
-    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+    use windows::{
+        core::PCWSTR,
+        Win32::System::Registry::{
+            RegCloseKey, RegCreateKeyExW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
+            KEY_QUERY_VALUE, KEY_SET_VALUE, KEY_WOW64_32KEY, KEY_WOW64_64KEY,
+            REG_OPTION_NON_VOLATILE, REG_SAM_FLAGS, REG_SZ, REG_VALUE_TYPE,
+        },
+    };
 
     fs::create_dir_all(data_dir).map_err(|e| format!("Create native host directory: {e}"))?;
     let executable =
@@ -278,34 +305,66 @@ pub fn register_host(data_dir: &Path) -> Result<(), String> {
     });
     write_json_atomic(&manifest, &contents)?;
     let manifest_arg = manifest.to_string_lossy().into_owned();
+    let manifest_wide: Vec<u16> = manifest_arg.encode_utf16().chain(std::iter::once(0)).collect();
     let is_32_bit_os = std::env::var("PROCESSOR_ARCHITEW6432")
         .or_else(|_| std::env::var("PROCESSOR_ARCHITECTURE"))
         .is_ok_and(|arch| arch.eq_ignore_ascii_case("x86"));
+    let views: &[REG_SAM_FLAGS] = if is_32_bit_os {
+        &[KEY_WOW64_32KEY]
+    } else {
+        &[KEY_WOW64_32KEY, KEY_WOW64_64KEY]
+    };
+
     for key in all_registry_bases() {
-        for view in if is_32_bit_os {
-            vec!["/reg:32"]
-        } else {
-            vec!["/reg:32", "/reg:64"]
-        } {
-            let status = Command::new("reg.exe")
-                .args([
-                    "add",
-                    &format!("HKCU\\{key}\\{HOST_NAME}"),
-                    "/ve",
-                    "/t",
-                    "REG_SZ",
-                    "/d",
-                    &manifest_arg,
-                    view,
-                    "/f",
-                ])
-                .creation_flags(CREATE_NO_WINDOW.0)
-                .status()
-                .map_err(|e| format!("Start hidden reg.exe: {e}"))?;
-            if !status.success() {
-                return Err(format!(
-                    "Could not register native host under HKCU\\{key} ({view})"
-                ));
+        let subkey_wide: Vec<u16> = format!("{key}\\{HOST_NAME}")
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        for &view in views {
+            unsafe {
+                let mut hkey = HKEY::default();
+                let open_res = RegCreateKeyExW(
+                    HKEY_CURRENT_USER,
+                    PCWSTR(subkey_wide.as_ptr()),
+                    None,
+                    None,
+                    REG_OPTION_NON_VOLATILE,
+                    KEY_QUERY_VALUE | KEY_SET_VALUE | view,
+                    None,
+                    &mut hkey,
+                    None,
+                );
+                if open_res.is_err() {
+                    return Err(format!("Could not register native host under HKCU\\{key}"));
+                }
+                let mut reg_type = REG_VALUE_TYPE::default();
+                let mut buf = vec![0u8; manifest_wide.len() * 2];
+                let mut buf_len = buf.len() as u32;
+                let unchanged = RegQueryValueExW(
+                    hkey,
+                    PCWSTR::null(),
+                    None,
+                    Some(&mut reg_type),
+                    Some(buf.as_mut_ptr()),
+                    Some(&mut buf_len),
+                )
+                .is_ok()
+                    && reg_type == REG_SZ
+                    && buf_len as usize == manifest_wide.len() * 2
+                    && buf == manifest_wide.iter().flat_map(|u| u.to_le_bytes()).collect::<Vec<u8>>();
+                if !unchanged {
+                    let bytes: &[u8] = std::slice::from_raw_parts(
+                        manifest_wide.as_ptr() as *const u8,
+                        manifest_wide.len() * 2,
+                    );
+                    let set_res = RegSetValueExW(hkey, PCWSTR::null(), None, REG_SZ, Some(bytes));
+                    let _ = RegCloseKey(hkey);
+                    if set_res.is_err() {
+                        return Err(format!("Could not write native host registry value under HKCU\\{key}"));
+                    }
+                } else {
+                    let _ = RegCloseKey(hkey);
+                }
             }
         }
     }

@@ -31,7 +31,7 @@ function policyArgsFor(state) {
   // A stable full query lets Convex deliver changes without repeatedly changing
   // version arguments or downloading the dashboard/work history.
   return { sitesUpdatedAt: -1, prefsUpdatedAt: -1, nukeUpdatedAt: -1, knownPolicyVersion: '',
-    ...(needsUsage ? { usageDate: self.FocusLockStore.todayKey() } : {}) };
+    ...(needsUsage ? { usageDate: self.FocusLockStore.todayKey(), compactUsage: true } : {}) };
 }
 
 async function startLivePolicy(handlers, state) {
@@ -119,7 +119,16 @@ async function refreshAuth() {
   const clerk = await cloudClient();
   await clerk.client.reload();
   if (livePolicy) await livePolicy.ensure(livePolicyArgs);
-  return { signedIn: Boolean(clerk.session && clerk.user) };
+  const signedIn = Boolean(clerk.session && clerk.user);
+  return {
+    signedIn,
+    user: signedIn ? {
+      id: clerk.user.id,
+      firstName: clerk.user.firstName || '',
+      imageUrl: clerk.user.imageUrl || '',
+      email: clerk.user.primaryEmailAddress?.emailAddress || '',
+    } : null,
+  };
 }
 
 async function authContext(expectedUserId, expectedSession) {
@@ -670,7 +679,10 @@ async function syncUsage(state, reason) {
     // the local day explicitly. Credit-only browsing uses the versioned state.
     const needsUsage = !state.cloudPolicy || (state.cloudPolicy.groups || []).some(group => group.limitEnabled !== false && group.dailyLimitMinutes > 0)
       || (state.cloudPolicy.limits || []).some(limit => limit.dailyLimitMinutes > 0);
-    if (needsUsage) pulseArgs.usageDate = self.FocusLockStore.todayKey();
+    if (needsUsage) {
+      pulseArgs.usageDate = self.FocusLockStore.todayKey();
+      pulseArgs.compactUsage = true;
+    }
     const acknowledgedBuckets = mergeBuckets(uploaded, pending);
     const usageBaseline = {};
     for (const bucket of acknowledgedBuckets) {

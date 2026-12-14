@@ -20,6 +20,10 @@ let mem = {
   lastEnforced: new Map(), // tabId -> last URL a verdict was delivered for
   lastAttempt: new Map(), // tabId -> { url, at }, deduplicates duplicate browser events
   lastFlushedDay: null,    // JSON of today's stats map at the last persist
+  dirtyStats: false,
+  lastDiskFlushAt: 0,
+  lastCursorKey: '',
+  lastCursorSaveAt: 0,
 };
 let syncInFlight = null;
 let stateLoading = null;
@@ -616,18 +620,19 @@ function domainAllowedBySnooze(state, domain, t) {
 }
 
 // Core verdict — mirrors Cold Turkey: Permalock > nuclear > whitelist > blacklist > daily limits
-function verdictFor(urlStr, state, t) {
+function verdictFor(urlStr, state, t, precomputedSharedSite) {
   t = t || nowMs();
   if (!urlStr || M.isInternalUrl(urlStr)) return { blocked: false };
   const authUrl = Boolean(self.FocusLockCloud && self.FocusLockCloud.isAuthUrl && self.FocusLockCloud.isAuthUrl(urlStr));
-  let domain = '';
-  try { domain = new URL(urlStr).hostname.toLowerCase(); } catch (e) { return { blocked: false }; }
-  const shortDomain = M.domainOf(urlStr);
+  const parsed = M.normalizeUrl(urlStr);
+  if (!parsed.ok) return { blocked: false };
+  const domain = parsed.host;
+  const shortDomain = parsed.shortHost || domain.replace(/^www\./, '');
 
   // Permalock is the highest-priority verdict. It is device-local and
   // unconditional: snoozes, exceptions, schedules, daily limits, Strict Mode,
   // and Nuclear (local or shared) can never lift it.
-  if (M.matchesAny(urlStr, state.permanentSites || [])) {
+  if (M.matchesAny(urlStr, state.permanentSites || [], parsed)) {
     return { blocked: true, mode: 'permanent', listId: '__permanent', listName: 'Permanent block', reason: 'permanent' };
   }
 
@@ -638,8 +643,11 @@ function verdictFor(urlStr, state, t) {
 
   // Account boundaries are enforced even when they were edited on Android or
   // Windows. Keep local extension lists as additional browser-only rules.
-  const sharedSite = (state.cloudSites || []).find((site) =>
-    site.isBlocked && self.FocusLockMatcher.matchesAny(urlStr, [site.domain]));
+  const sharedSite = precomputedSharedSite !== undefined
+    ? precomputedSharedSite
+    : (self.FocusLockPolicy?.selectedSite
+        ? self.FocusLockPolicy.selectedSite(urlStr, state, parsed)
+        : (state.cloudSites || []).find((site) => site.isBlocked && M.matchesAny(urlStr, [site.domain], parsed)));
   const focusDate = Store.todayKey(new Date(t));
   const focusAccountId = state.focusActiveAccountId || '';
   const focusTodaySeconds = dailyFocusSeconds(state, focusDate, focusAccountId);
@@ -651,11 +659,11 @@ function verdictFor(urlStr, state, t) {
   }
   if (!desktopFrog?.emergencyDisabled && frog?.locked && !authUrl && (sharedSite || state.lists.some(list => list.enabled
       && !(state.cloudSitesLoaded && ['list_social', 'list_video'].includes(list.id))
-      && !M.matchesAny(urlStr, list.exceptions || [])
-      && (list.mode === 'whitelist' ? !M.matchesAny(urlStr, list.sites) : M.matchesAny(urlStr, list.sites))))) {
+      && !M.matchesAny(urlStr, list.exceptions || [], parsed)
+      && (list.mode === 'whitelist' ? !M.matchesAny(urlStr, list.sites, parsed) : M.matchesAny(urlStr, list.sites, parsed))))) {
     return { blocked: true, mode: 'frog', listId: '__frog', listName: 'Eat the Frog', reason: 'frog' };
   }
-  const policyVerdict = self.FocusLockPolicy?.verdict(urlStr, state, t);
+  const policyVerdict = self.FocusLockPolicy?.verdict(urlStr, state, t, parsed, sharedSite);
   if (policyVerdict) return policyVerdict;
   if (!state.cloudPolicy && sharedSite && !domainAllowedBySnooze(state, shortDomain, t)) {
     return { blocked: true, mode: 'blacklist', listId: '__shared', listName: 'Shared boundaries', reason: 'account' };
@@ -663,10 +671,10 @@ function verdictFor(urlStr, state, t) {
 
   // Today's per-domain seconds, read once per verdict so daily-limit checks
   // don't re-lookup/re-iterate the stats map for every list.
-  const day = state.stats[Store.todayKey(new Date(t))] || {};
+  const day = state.stats[focusDate] || {};
 
   // Nuclear: block everything except allow-list
-  if (state.nuclear.active && state.nuclear.until > t && !authUrl && !M.matchesAny(urlStr, state.nuclear.allow || [])) {
+  if (state.nuclear.active && state.nuclear.until > t && !authUrl && !M.matchesAny(urlStr, state.nuclear.allow || [], parsed)) {
     return { blocked: true, mode: 'nuclear', listId: '__nuclear', listName: 'Nuclear Block', reason: 'nuclear' };
   }
 
@@ -680,15 +688,15 @@ function verdictFor(urlStr, state, t) {
 
     if (list.mode === 'whitelist') {
       // allow-only: block unless URL is in the allowed sites
-      if (!M.matchesAny(urlStr, list.sites)) {
-        if (M.matchesAny(urlStr, list.exceptions || [])) continue;
+      if (!M.matchesAny(urlStr, list.sites, parsed)) {
+        if (M.matchesAny(urlStr, list.exceptions || [], parsed)) continue;
         return { blocked: true, mode: 'whitelist', listId: list.id, listName: list.name, reason: st.reason, schedule: st.schedule };
       }
       continue;
     }
     // blacklist
-    const matched = M.matchesAny(urlStr, list.sites);
-    if (matched && !M.matchesAny(urlStr, list.exceptions || [])) {
+    const matched = M.matchesAny(urlStr, list.sites, parsed);
+    if (matched && !M.matchesAny(urlStr, list.exceptions || [], parsed)) {
       if (list.dailyLimitMin > 0) {
         const used = minutesUsedForDay(day, list.sites);
         if (used >= list.dailyLimitMin) {
@@ -702,12 +710,18 @@ function verdictFor(urlStr, state, t) {
   return { blocked: false };
 }
 
-// Sum today's tracked seconds for domains matching a list's patterns. Patterns
-// are compiled ONCE per call instead of once per probed domain (the old path
-// recompiled the whole pattern list for every domain in today's stats).
+// Sum today's tracked seconds for domains matching a list's patterns using the
+// cached MatcherIndex so O(1) host-set hits avoid regex/URL allocations.
 function minutesUsedForDay(day, sites) {
-  const compiled = M.compileList(sites);
   let secs = 0;
+  if (M.compileIndex && M.matchesHostWithIndex) {
+    const index = M.compileIndex(sites);
+    for (const [domain, s] of Object.entries(day)) {
+      if (M.matchesHostWithIndex(index, domain)) secs += s;
+    }
+    return secs / 60;
+  }
+  const compiled = M.compileList(sites);
   for (const [domain, s] of Object.entries(day)) {
     const probe = 'https://' + domain + '/';
     for (const c of compiled) {
@@ -763,26 +777,48 @@ function trackSerial(task) {
   return next;
 }
 
-function flushActiveSlice(t) { return trackSerial(() => flushActiveSliceNow(t)); }
+function flushActiveSlice(t, forcePersist = false) { return trackSerial(() => flushActiveSliceNow(t, forcePersist)); }
 
-async function flushActiveSliceNow(t) {
+const STATS_DISK_CHECKPOINT_MS = 30_000;
+const CURSOR_CHECKPOINT_MS = 15_000;
+
+async function flushActiveSliceNow(t, forcePersist = false) {
   const state = await ensureState();
   t = t || nowMs();
   const { url, since } = mem.cur;
-  if (!url || !since || !mem.focused) { mem.cur.since = t; await persistCursor(); return; }
+  if (!url || !since || !mem.focused) {
+    mem.cur.since = t;
+    if (forcePersist && mem.dirtyStats) {
+      const saved = await Store.save(state);
+      Object.assign(state, saved);
+      mem.dirtyStats = false;
+      mem.lastDiskFlushAt = t;
+    }
+    await persistCursor(forcePersist, t);
+    return;
+  }
   const idleOk = await new Promise(res => {
     try { chrome.idle.queryState(state.settings.idleTimeoutSec || 60, res); }
     catch (e) { res('active'); }
   });
   const secs = Math.max(0, (t - since) / 1000);
-  const domain = M.domainOf(url);
+  const parsed = M.normalizeUrl(url);
+  const domain = parsed.ok ? parsed.shortHost : M.domainOf(url);
   if (idleOk !== 'active' || secs <= 0 || secs > 3600 || !/^https?:/i.test(url) || !domain) {
-    mem.cur.since = t; await persistCursor(); return;
+    mem.cur.since = t;
+    if (forcePersist && mem.dirtyStats) {
+      const saved = await Store.save(state);
+      Object.assign(state, saved);
+      mem.dirtyStats = false;
+      mem.lastDiskFlushAt = t;
+    }
+    await persistCursor(forcePersist, t);
+    return;
   }
   // Split a slice crossing local midnight instead of charging yesterday to today.
-  const stats = structuredClone(state.stats);
-  const leisureStats = structuredClone(state.leisureStats || {});
-  const spendsCredit = !verdictFor(url, state, since).blocked && self.FocusLockPolicy?.isLeisure(url, state, since);
+  const stats = state.stats;
+  const leisureStats = state.leisureStats || (state.leisureStats = {});
+  const spendsCredit = !verdictFor(url, state, since).blocked && self.FocusLockPolicy?.isLeisure(url, state, since, parsed);
   let from = since;
   while (from < t) {
     const nextMidnight = new Date(from);
@@ -802,16 +838,26 @@ async function flushActiveSliceNow(t) {
   while (keys.length > 60) delete stats[keys.shift()];
   for (const day of Object.keys(leisureStats)) if (!stats[day]) delete leisureStats[day];
   const trackingCheckpoint = { tabId: mem.cur.tabId, url, through: t };
-  // Save the counter and checkpoint together before advancing the session cursor.
-  // A failed write can retry; a worker death between writes cannot double-count.
-  Object.assign(state, { stats, leisureStats, trackingCheckpoint });
-  const saved = await Store.save(state);
-  Object.assign(state, saved);
+  state.trackingCheckpoint = trackingCheckpoint;
+  mem.dirtyStats = true;
   mem.cur.since = t;
-  await persistCursor();
+
+  const dueToCheckpoint = t - mem.lastDiskFlushAt >= STATS_DISK_CHECKPOINT_MS;
+  const nearZeroBalance = spendsCredit && self.FocusLockPolicy?.effectiveBalance && self.FocusLockPolicy.effectiveBalance(state) <= 15;
+  if (forcePersist || dueToCheckpoint || nearZeroBalance || !mem.lastDiskFlushAt) {
+    const saved = await Store.save(state);
+    Object.assign(state, saved);
+    mem.dirtyStats = false;
+    mem.lastDiskFlushAt = t;
+  }
+  await persistCursor(forcePersist, t);
 }
 
-async function persistCursor() {
+async function persistCursor(force = false, t = nowMs()) {
+  const key = `${mem.cur.tabId}\u001f${mem.cur.url}\u001f${mem.focused ? 1 : 0}`;
+  if (!force && key === mem.lastCursorKey && t - mem.lastCursorSaveAt < CURSOR_CHECKPOINT_MS) return;
+  mem.lastCursorKey = key;
+  mem.lastCursorSaveAt = t;
   try {
     await chrome.storage.session.set({ [CURSOR_KEY]: {
       tabId: mem.cur.tabId, url: mem.cur.url, since: mem.cur.since, focused: mem.focused,
@@ -980,20 +1026,26 @@ function hasActiveSharedTarget(state) {
 }
 
 function watchesSharedTarget(url, state) {
-  return (state.cloudSites || []).some(site => site.isBlocked && M.matchesAny(url, [site.domain]))
+  const parsed = M.normalizeUrl(url);
+  if (!parsed.ok) return false;
+  const hit = self.FocusLockPolicy?.selectedSite
+    ? Boolean(self.FocusLockPolicy.selectedSite(url, state, parsed))
+    : (state.cloudSites || []).some(site => site.isBlocked && M.matchesAny(url, [site.domain], parsed));
+  return hit
     || (state.cloudPolicy?.groups || []).some(group => group.limitEnabled !== false && group.dailyLimitMinutes > 0
-      && (group.members || []).some(member => member.targetKind === 'website' && M.matchesAny(url, [member.targetKey])))
+      && (group.members || []).some(member => member.targetKind === 'website' && M.matchesAny(url, [member.targetKey], parsed)))
     || (state.cloudPolicy?.limits || []).some(limit => ['website', 'site'].includes(limit.targetKind)
-      && M.matchesAny(url, [limit.targetKey]));
+      && M.matchesAny(url, [limit.targetKey], parsed));
 }
 
 function setActive(url, tabId, focused = mem.focused) {
   return trackSerial(async () => {
     const t = nowMs();
-    await flushActiveSliceNow(t);
+    const tabChanged = mem.cur.tabId !== (tabId ?? -1) || mem.cur.url !== (url || '') || mem.focused !== focused;
+    await flushActiveSliceNow(t, tabChanged);
     mem.focused = focused;
     mem.cur = { tabId: tabId ?? -1, url: url || '', since: t };
-    await persistCursor();
+    await persistCursor(tabChanged, t);
   });
 }
 
@@ -1151,7 +1203,7 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
       if (until <= t) { delete state.snoozes[d]; dirty = true; }
     }
   }
-  await flushActiveSlice(t);
+  await flushActiveSlice(t, true);
   // Local timer/accounting maintenance also restores a terminated worker's
   // subscription and rolls daily usage arguments forward. No policy poll.
   await self.FocusLockCloud.ensureLivePolicy?.(await ensureState());
@@ -1257,6 +1309,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         aiRevision = aiTracking ? ai.policy.revision : '';
         aiError = ai.error || '';
       }
+      const watch = watchesSharedTarget(msg.url, effectiveState);
       sendResponse({
         ...verdict,
         restrictedSite,
@@ -1264,16 +1317,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         aiRevision,
         aiError,
         youtubeFilter: youtubeFilterForState(effectiveState),
-        watch: watchesSharedTarget(msg.url, effectiveState),
+        watch,
+        pollMs: (restrictedSite || watch) ? 2000 : 10000,
       });
     } else if (msg.type === 'todayStats') {
-      await flushActiveSlice(nowMs());
+      await flushActiveSlice(nowMs(), true);
       const key = Store.todayKey();
       sendResponse({ day: state.stats[key] || {}, blockedTotal: state.blockedTotal || 0, log: state.blockedLog.slice(0, 50) });
     } else if (msg.type === 'cloudAuthRefresh') {
       sendResponse(await self.FocusLockCloud.refreshAuth());
     } else if (msg.type === 'cloudSnapshot') {
-      await flushActiveSlice(nowMs());
+      await flushActiveSlice(nowMs(), true);
       if (msg.sync) await syncCloud('manual');
       sendResponse(await self.FocusLockCloud.getSnapshot(await ensureState(), false));
     } else if (msg.type === 'cloudSignOut') {
@@ -1316,7 +1370,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse(result);
       } catch (e) { sendResponse({ ok: false, error: e?.message || 'Could not save applications' }); }
     } else if (msg.type === 'getDashboard') {
-      await flushActiveSlice(nowMs());
+      await flushActiveSlice(nowMs(), true);
       await syncCloud('dashboard');
       sendResponse(await self.FocusLockCloud.getDashboard(msg.fromDate, msg.toDate));
     } else if (msg.type === 'focusGroupsSave') {
@@ -1487,15 +1541,19 @@ if (typeof self.addEventListener === 'function') {
 // expose for tests
 self.FocusLockEngine = { verdictFor, listIsActive, scheduleActive, minutesUsedToday, inRecurring, strictIsActive };
 
+chrome.runtime.onSuspend?.addListener(() => {
+  void flushActiveSlice(nowMs(), true);
+});
+
 // MV3 can create a fresh worker for any event, not only browser startup.
 // Rehydrate account caches before attaching the authenticated live query.
 if (self.FocusLockCloud.startLivePolicy) {
   void (async () => {
-    await syncCloud('worker-start');
+    const state = await ensureState();
     await maintainFeatures();
     await self.FocusLockCloud.startLivePolicy({
       onPolicy: result => syncCloud('live', result),
       onIdentityChange: () => syncCloud('account-change'),
-    }, await ensureState());
+    }, state);
   })().catch(error => console.warn('[focuslock] live policy startup', error?.message || error));
 }

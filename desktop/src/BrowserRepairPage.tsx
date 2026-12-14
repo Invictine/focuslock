@@ -52,10 +52,18 @@ export default function BrowserRepairPage() {
       }
     };
     void poll();
-    const timer = window.setInterval(() => void poll(), 1_000);
+    const timer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void poll();
+    }, 1_000);
+    const onVis = () => {
+      if (typeof document === "undefined" || document.visibilityState !== "hidden") void poll();
+    };
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVis);
     return () => {
       active = false;
       window.clearInterval(timer);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVis);
     };
   }, []);
 

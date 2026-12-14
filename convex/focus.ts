@@ -1,6 +1,6 @@
 import { mutation, query, type QueryCtx } from "./_generated/server";
 import { v } from "convex/values";
-import { loadUsageSummary, loadKnownTargets } from "./usage";
+import { loadUsageSummary, loadPolicyUsageSummary, loadKnownTargets } from "./usage";
 import { applyCollectionDiff, guardStrictBoundaryChanges, validateCollection, validateUpdatedAt } from "./storageDiff";
 
 async function requireUserId(ctx: any): Promise<string> {
@@ -9,12 +9,31 @@ async function requireUserId(ctx: any): Promise<string> {
   return identity.subject;
 }
 
-type SyncCollection = "blockedApps" | "blockedWebsites" | "appLimits" | "blockSchedules" | "targetGroups";
+type SyncCollection =
+  | "blockedApps"
+  | "blockedWebsites"
+  | "appLimits"
+  | "blockSchedules"
+  | "targetGroups"
+  | "permanentBlocks"
+  | "usageCatalog"
+  | "todayUsage";
 
 async function loadPermanentBlocks(ctx: QueryCtx, userId: string) {
   const rows = await ctx.db.query("permanentBlocks")
     .withIndex("by_user", (q) => q.eq("userId", userId)).collect();
   return rows.map(({ targetKind, targetKey, targetLabel }) => ({ targetKind, targetKey, targetLabel }));
+}
+
+async function resolveCollectionClock(
+  ctx: QueryCtx,
+  userId: string,
+  collection: "permanentBlocks" | "usageCatalog" | "todayUsage",
+  legacyMax?: () => Promise<number>,
+): Promise<number> {
+  const version = await getCollectionVersion(ctx, userId, collection);
+  if (version) return version.updatedAt;
+  return legacyMax ? await legacyMax() : 0;
 }
 
 /** Permanent commitments only grow. Old boundary writers cannot erase them. */
@@ -54,6 +73,10 @@ export const addPermanentBlocks = mutation({
         added++;
       }
     }
+    if (added > 0) {
+      const existingVer = await getCollectionVersion(ctx, userId, "permanentBlocks");
+      await setCollectionVersion(ctx, userId, "permanentBlocks", Math.max(Date.now(), (existingVer?.updatedAt ?? 0) + 1));
+    }
     return { applied: true, added };
   },
 });
@@ -89,32 +112,46 @@ async function setCollectionVersion(
 
 /** Full snapshot for the signed-in user — powers auto-sync on both clients. */
 export const getSnapshot = query({
-  args: { knownVersion: v.optional(v.string()), knownGroupsUpdatedAt: v.optional(v.number()),
-    usageDate: v.optional(v.string()), includeKnownTargets: v.optional(v.boolean()) },
+  args: {
+    knownVersion: v.optional(v.string()),
+    knownGroupsUpdatedAt: v.optional(v.number()),
+    knownPermanentUpdatedAt: v.optional(v.number()),
+    knownCatalogUpdatedAt: v.optional(v.number()),
+    knownUsageUpdatedAt: v.optional(v.number()),
+    usageDate: v.optional(v.string()),
+    includeKnownTargets: v.optional(v.boolean()),
+  },
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
-    const state = await ctx.db
-      .query("focusState")
-      .withIndex("by_user", (q) => q.eq("userId", userId))
-      .first();
-    const nuke = await ctx.db
-      .query("nukeState")
-      .withIndex("by_user", (q) => q.eq("userId", userId))
-      .first();
-    const prefs = await ctx.db
-      .query("userPrefs")
-      .withIndex("by_user", (q) => q.eq("userId", userId))
-      .first();
-    const appsVersion = await getCollectionVersion(ctx, userId, "blockedApps");
-    const sitesVersion = await getCollectionVersion(ctx, userId, "blockedWebsites");
-    const latestRecord = await ctx.db.query("workRecords")
-      .withIndex("by_user", (q) => q.eq("userId", userId)).order("desc").first();
+    const [
+      state,
+      nuke,
+      prefs,
+      appsVersion,
+      sitesVersion,
+      latestRecord,
+      groupsVersion,
+      permanentVersion,
+      catalogVersion,
+      usageVersion,
+    ] = await Promise.all([
+      ctx.db.query("focusState").withIndex("by_user", (q) => q.eq("userId", userId)).first(),
+      ctx.db.query("nukeState").withIndex("by_user", (q) => q.eq("userId", userId)).first(),
+      ctx.db.query("userPrefs").withIndex("by_user", (q) => q.eq("userId", userId)).first(),
+      getCollectionVersion(ctx, userId, "blockedApps"),
+      getCollectionVersion(ctx, userId, "blockedWebsites"),
+      ctx.db.query("workRecords").withIndex("by_user", (q) => q.eq("userId", userId)).order("desc").first(),
+      args.knownGroupsUpdatedAt !== undefined ? getCollectionVersion(ctx, userId, "targetGroups") : Promise.resolve(null),
+      args.knownPermanentUpdatedAt !== undefined ? getCollectionVersion(ctx, userId, "permanentBlocks") : Promise.resolve(null),
+      args.includeKnownTargets && args.knownCatalogUpdatedAt !== undefined ? getCollectionVersion(ctx, userId, "usageCatalog") : Promise.resolve(null),
+      args.usageDate && args.knownUsageUpdatedAt !== undefined ? getCollectionVersion(ctx, userId, "todayUsage") : Promise.resolve(null),
+    ]);
     // Legacy collections without version rows need a one-time scan so their
     // content is not hidden behind a misleading zero version.
-    const legacyApps = appsVersion ? undefined : await ctx.db.query("blockedApps")
-      .withIndex("by_user", (q) => q.eq("userId", userId)).collect();
-    const legacySites = sitesVersion ? undefined : await ctx.db.query("blockedWebsites")
-      .withIndex("by_user", (q) => q.eq("userId", userId)).collect();
+    const [legacyApps, legacySites] = await Promise.all([
+      appsVersion ? Promise.resolve(undefined) : ctx.db.query("blockedApps").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
+      sitesVersion ? Promise.resolve(undefined) : ctx.db.query("blockedWebsites").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
+    ]);
     const appsUpdatedAt = appsVersion?.updatedAt ?? Math.max(0, ...(legacyApps ?? []).map((app) => app.updatedAt));
     const sitesUpdatedAt = sitesVersion?.updatedAt ?? Math.max(0, ...(legacySites ?? []).map((site) => site.updatedAt));
     const version = JSON.stringify([
@@ -125,8 +162,6 @@ export const getSnapshot = query({
     // their original response contract and separate groupsState endpoint.
     let groupsState;
     if (args.knownGroupsUpdatedAt !== undefined) {
-      const groupsVersion = await ctx.db.query("syncVersions")
-        .withIndex("by_user_collection", (q) => q.eq("userId", userId).eq("collection", "targetGroups")).first();
       const legacyGroups = groupsVersion ? undefined : await ctx.db.query("targetGroups")
         .withIndex("by_user", (q) => q.eq("userId", userId)).collect();
       const updatedAt = groupsVersion?.updatedAt ?? Math.max(0, ...(legacyGroups ?? []).map((row) => row.updatedAt));
@@ -135,11 +170,44 @@ export const getSnapshot = query({
           .withIndex("by_user", (q) => q.eq("userId", userId)).collect() };
       }
     }
+    let permanentUpdatedAt = permanentVersion?.updatedAt;
+    let shouldLoadPermanent = args.knownPermanentUpdatedAt === undefined;
+    let legacyPermanentRows: Awaited<ReturnType<typeof loadPermanentBlocks>> | undefined;
+    if (!shouldLoadPermanent) {
+      if (permanentVersion) {
+        shouldLoadPermanent = args.knownPermanentUpdatedAt !== permanentVersion.updatedAt;
+      } else {
+        const rows = await ctx.db.query("permanentBlocks").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
+        permanentUpdatedAt = Math.max(0, ...rows.map((r) => r.createdAt));
+        if (args.knownPermanentUpdatedAt !== permanentUpdatedAt) {
+          legacyPermanentRows = rows.map(({ targetKind, targetKey, targetLabel }) => ({ targetKind, targetKey, targetLabel }));
+          shouldLoadPermanent = true;
+        }
+      }
+    }
+    const shouldLoadUsage = Boolean(args.usageDate) && (
+      args.knownUsageUpdatedAt === undefined ||
+      !usageVersion ||
+      args.knownUsageUpdatedAt !== usageVersion.updatedAt
+    );
+    const shouldLoadCatalog = Boolean(args.includeKnownTargets) && (
+      args.knownCatalogUpdatedAt === undefined ||
+      !catalogVersion ||
+      args.knownCatalogUpdatedAt !== catalogVersion.updatedAt
+    );
+    const [permanentBlocks, usageSummary, knownTargets] = await Promise.all([
+      shouldLoadPermanent ? (legacyPermanentRows ? Promise.resolve(legacyPermanentRows) : loadPermanentBlocks(ctx, userId)) : Promise.resolve(undefined),
+      shouldLoadUsage ? loadUsageSummary(ctx, userId, { fromDate: args.usageDate, toDate: args.usageDate }) : Promise.resolve(undefined),
+      shouldLoadCatalog ? loadKnownTargets(ctx, userId) : Promise.resolve(undefined),
+    ]);
     const extras = {
-      permanentBlocks: await loadPermanentBlocks(ctx, userId),
+      ...(permanentBlocks !== undefined ? { permanentBlocks } : {}),
+      ...(permanentUpdatedAt !== undefined ? { permanentUpdatedAt } : {}),
       ...(groupsState ? { groupsState } : {}),
-      ...(args.usageDate ? { usageSummary: await loadUsageSummary(ctx, userId, { fromDate: args.usageDate, toDate: args.usageDate }) } : {}),
-      ...(args.includeKnownTargets ? { knownTargets: await loadKnownTargets(ctx, userId) } : {}),
+      ...(usageSummary !== undefined ? { usageSummary } : {}),
+      ...(usageVersion ? { usageUpdatedAt: usageVersion.updatedAt } : {}),
+      ...(knownTargets !== undefined ? { knownTargets } : {}),
+      ...(catalogVersion ? { catalogUpdatedAt: catalogVersion.updatedAt } : {}),
     };
     if (args.knownVersion === version) return { unchanged: true, version, ...extras };
     let previous: number[] | undefined;
@@ -151,13 +219,11 @@ export const getSnapshot = query({
     } catch { /* first sync or an older client */ }
     const current = JSON.parse(version) as number[];
     const changed = (index: number) => !previous || previous[index] !== current[index];
-    const apps = changed(1) ? legacyApps ?? await ctx.db.query("blockedApps")
-      .withIndex("by_user", (q) => q.eq("userId", userId)).collect() : undefined;
-    const sites = changed(2) ? legacySites ?? await ctx.db.query("blockedWebsites")
-      .withIndex("by_user", (q) => q.eq("userId", userId)).collect() : undefined;
-    const records = changed(3) ? await ctx.db.query("workRecords")
-      .withIndex("by_user", (q) => q.eq("userId", userId))
-      .order("desc").take(200) : undefined;
+    const [apps, sites, records] = await Promise.all([
+      changed(1) ? (legacyApps ? Promise.resolve(legacyApps) : ctx.db.query("blockedApps").withIndex("by_user", (q) => q.eq("userId", userId)).collect()) : Promise.resolve(undefined),
+      changed(2) ? (legacySites ? Promise.resolve(legacySites) : ctx.db.query("blockedWebsites").withIndex("by_user", (q) => q.eq("userId", userId)).collect()) : Promise.resolve(undefined),
+      changed(3) ? ctx.db.query("workRecords").withIndex("by_user", (q) => q.eq("userId", userId)).order("desc").take(200) : Promise.resolve(undefined),
+    ]);
     return {
       unchanged: false,
       partial: !!previous,
@@ -307,8 +373,13 @@ export const saveBlockedWebsites = mutation({
  * intentionally empty collection, so deleting the last site reaches browsers. */
 export const getSyncPulse = query({
   args: {
-    sitesUpdatedAt: v.number(), prefsUpdatedAt: v.number(), nukeUpdatedAt: v.optional(v.number()),
-    knownPolicyVersion: v.optional(v.string()), usageDate: v.optional(v.string()),
+    sitesUpdatedAt: v.number(),
+    prefsUpdatedAt: v.number(),
+    nukeUpdatedAt: v.optional(v.number()),
+    knownPolicyVersion: v.optional(v.string()),
+    knownPermanentUpdatedAt: v.optional(v.number()),
+    usageDate: v.optional(v.string()),
+    compactUsage: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const userId = await requireUserId(ctx);
@@ -317,20 +388,35 @@ export const getSyncPulse = query({
       if (!/^\d{4}-\d{2}-\d{2}$/.test(args.usageDate) || !Number.isFinite(parsed.getTime()) ||
           parsed.toISOString().slice(0, 10) !== args.usageDate) throw new Error("Invalid usage date");
     }
-    const sitesVersion = await getCollectionVersion(ctx, userId, "blockedWebsites");
-    const prefs = await ctx.db.query("userPrefs")
-      .withIndex("by_user", (q) => q.eq("userId", userId)).first();
+    const [sitesVersion, prefs, nuke, permanentVersion] = await Promise.all([
+      getCollectionVersion(ctx, userId, "blockedWebsites"),
+      ctx.db.query("userPrefs").withIndex("by_user", (q) => q.eq("userId", userId)).first(),
+      args.nukeUpdatedAt === undefined ? Promise.resolve(undefined) : ctx.db.query("nukeState").withIndex("by_user", (q) => q.eq("userId", userId)).first(),
+      args.knownPermanentUpdatedAt !== undefined ? getCollectionVersion(ctx, userId, "permanentBlocks") : Promise.resolve(null),
+    ]);
     const legacySites = sitesVersion ? undefined : await ctx.db.query("blockedWebsites")
       .withIndex("by_user", (q) => q.eq("userId", userId)).collect();
     const sitesUpdatedAt = sitesVersion?.updatedAt ?? Math.max(0, ...(legacySites ?? []).map((site) => site.updatedAt));
     const prefsUpdatedAt = prefs?.updatedAt ?? 0;
-    const nuke = args.nukeUpdatedAt === undefined ? undefined : await ctx.db.query("nukeState")
-      .withIndex("by_user", (q) => q.eq("userId", userId)).first();
     const nukeUpdatedAt = nuke?.updatedAt ?? 0;
-    const sites = sitesUpdatedAt !== args.sitesUpdatedAt
-      ? legacySites ?? await ctx.db.query("blockedWebsites")
-        .withIndex("by_user", (q) => q.eq("userId", userId)).collect()
-      : undefined;
+    const sitesPromise = sitesUpdatedAt !== args.sitesUpdatedAt
+      ? (legacySites ? Promise.resolve(legacySites) : ctx.db.query("blockedWebsites").withIndex("by_user", (q) => q.eq("userId", userId)).collect())
+      : Promise.resolve(undefined);
+    let permanentUpdatedAt = permanentVersion?.updatedAt;
+    let shouldLoadPermanent = args.knownPermanentUpdatedAt === undefined;
+    let legacyPermanentRows: Awaited<ReturnType<typeof loadPermanentBlocks>> | undefined;
+    if (!shouldLoadPermanent) {
+      if (permanentVersion) {
+        shouldLoadPermanent = args.knownPermanentUpdatedAt !== permanentVersion.updatedAt;
+      } else {
+        const rows = await ctx.db.query("permanentBlocks").withIndex("by_user", (q) => q.eq("userId", userId)).collect();
+        permanentUpdatedAt = Math.max(0, ...rows.map((r) => r.createdAt));
+        if (args.knownPermanentUpdatedAt !== permanentUpdatedAt) {
+          legacyPermanentRows = rows.map(({ targetKind, targetKey, targetLabel }) => ({ targetKind, targetKey, targetLabel }));
+          shouldLoadPermanent = true;
+        }
+      }
+    }
     let policyVersion: string | undefined;
     let policy: { state: any; groups: any[]; limits: any[]; schedules: any[] } | undefined;
     if (args.knownPolicyVersion !== undefined) {
@@ -358,8 +444,15 @@ export const getSyncPulse = query({
         policy = { state, groups, limits, schedules };
       }
     }
+    const [sites, permanentBlocks, usageSummary] = await Promise.all([
+      sitesPromise,
+      shouldLoadPermanent ? (legacyPermanentRows ? Promise.resolve(legacyPermanentRows) : loadPermanentBlocks(ctx, userId)) : Promise.resolve(undefined),
+      args.usageDate !== undefined
+        ? (args.compactUsage ? loadPolicyUsageSummary(ctx, userId, args.usageDate) : loadUsageSummary(ctx, userId, { fromDate: args.usageDate, toDate: args.usageDate }))
+        : Promise.resolve(undefined),
+    ]);
     const includePolicyPrefs = args.knownPolicyVersion !== undefined;
-    const prefsPayload = (prefsUpdatedAt !== args.prefsUpdatedAt || includePolicyPrefs)
+    const prefsPayload = (prefsUpdatedAt !== args.prefsUpdatedAt || (includePolicyPrefs && policy !== undefined))
       ? prefs ? {
           strictMode: prefs.strictMode,
           strictEndsAt: prefs.strictEndsAt,
@@ -376,7 +469,8 @@ export const getSyncPulse = query({
       : undefined;
     return {
       sitesUpdatedAt,
-      permanentBlocks: await loadPermanentBlocks(ctx, userId),
+      ...(permanentBlocks !== undefined ? { permanentBlocks } : {}),
+      ...(permanentUpdatedAt !== undefined ? { permanentUpdatedAt } : {}),
       prefsUpdatedAt,
       ...(args.nukeUpdatedAt === undefined ? {} : {
         nukeUpdatedAt,
@@ -389,9 +483,7 @@ export const getSyncPulse = query({
       })),
       prefs: prefsPayload,
       ...(policyVersion === undefined ? {} : { policyVersion, ...(policy ? { policy } : {}) }),
-      ...(args.usageDate === undefined ? {} : {
-        usageSummary: await loadUsageSummary(ctx, userId, { fromDate: args.usageDate, toDate: args.usageDate }),
-      }),
+      ...(usageSummary !== undefined ? { usageSummary } : {}),
     };
   },
 });

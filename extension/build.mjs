@@ -67,12 +67,29 @@ for (const [name, value] of Object.entries({ CONVEX_URL: convexUrl, CLERK_SYNC_H
   }
 }
 
+const clerkUiStubPlugin = {
+  name: 'strip-unused-clerk-ui',
+  setup(build) {
+    // All extension entrypoints initialize Clerk with { background: true },
+    // which never calls clerk.load()'s dynamic import('@clerk/ui/no-rhc').
+    build.onResolve({ filter: /^@clerk\/(?:ui|localizations)(?:\/.*)?$/ }, (args) => ({
+      path: args.path,
+      namespace: 'clerk-ui-stub',
+    }));
+    build.onLoad({ filter: /.*/, namespace: 'clerk-ui-stub' }, () => ({
+      contents: 'export const ui = undefined; export default {};',
+      loader: 'js',
+    }));
+  },
+};
+
 const common = {
   bundle: true,
   minify: true,
   sourcemap: false,
   metafile: true,
   target: ['chrome109'],
+  plugins: [clerkUiStubPlugin],
   define: {
     'process.env.CLERK_PUBLISHABLE_KEY': JSON.stringify(clerkKey),
     'process.env.CONVEX_URL': JSON.stringify(convexUrl),

@@ -76,8 +76,20 @@ export function useNativeFrogPolicy(frog: FrogState, blockedApps: string[], bloc
       } finally { busy = false; }
     };
     void tick();
-    const interval = window.setInterval(() => void tick(), 1000);
-    return () => { disposed = true; window.clearInterval(interval); unlisten?.(); };
+    const interval = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void tick();
+    }, 4000);
+    const onVis = () => {
+      if (typeof document === "undefined" || document.visibilityState !== "hidden") void tick();
+    };
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVis);
+    return () => {
+      disposed = true;
+      window.clearInterval(interval);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVis);
+      unlisten?.();
+    };
   }, []);
   return { ready, error };
 }

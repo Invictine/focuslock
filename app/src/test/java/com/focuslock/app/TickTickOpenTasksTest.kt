@@ -1,6 +1,7 @@
 package com.focuslock.app
 
 import com.focuslock.app.service.TickTickApiClient
+import com.focuslock.app.service.TickTickProject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -145,5 +146,29 @@ class TickTickOpenTasksTest {
         assertEquals(setOf("work", "personal"), merged.map { it.projectId }.toSet())
         assertEquals("personal", merged.last().projectId) // no projectId → enclosing project.id
         assertEquals("Call dentist", merged.last().title)
+    }
+
+    @Test
+    fun summarizeDashboardProjectBodiesExtractsCompletedAndOpenInOnePass() {
+        val work = TickTickProject("work", "Work")
+        val body = """
+            {
+              "project": { "id": "work", "name": "Work" },
+              "tasks": [
+                { "id": "open1", "projectId": "work", "title": "Write report", "status": 0 },
+                { "id": "doneToday", "projectId": "work", "title": "Ship fix", "status": 2,
+                  "completedTime": "2026-09-15T10:30:00.000+0000" },
+                { "id": "doneOld", "projectId": "work", "title": "Yesterday", "status": 2,
+                  "completedTime": "2026-09-14T10:30:00.000+0000" }
+              ]
+            }
+        """.trimIndent()
+        val dayStart = java.time.Instant.parse("2026-09-15T00:00:00Z").toEpochMilli()
+        val now = java.time.Instant.parse("2026-09-15T23:59:59Z").toEpochMilli()
+
+        val result = TickTickApiClient().summarizeDashboardProjectBodies(listOf(work to body), dayStart, now)
+
+        assertEquals(1, result.completedTodayCount)
+        assertEquals(listOf("open1"), result.openTasks.map { it.id })
     }
 }

@@ -21,7 +21,7 @@ pub const BLOCKER_LABEL: &str = "blocker";
 pub const EVENT_BLOCKER: &str = "focuslock://blocker";
 pub const EVENT_NAVIGATE: &str = "focuslock://navigate";
 const MAIN_WINDOW_LABEL: &str = "main";
-const BLOCKER_URL: &str = "index.html#/blocked";
+const BLOCKER_URL: &str = "blocked.html";
 /// While the blocker is already on screen, a blocked app that manages to grab
 /// the foreground again is pulled back at most this often. The ALT-tap focus
 /// steal is intrusive, so it is rate limited while `set_focus` is tried on

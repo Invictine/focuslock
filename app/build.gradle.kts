@@ -118,7 +118,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
-    implementation(libs.okhttp.logging)
+    debugImplementation(libs.okhttp.logging)
 
     // Compress a reminder once on this device, before sharing its binary with the account.
     implementation("androidx.media3:media3-transformer:1.11.1")

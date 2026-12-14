@@ -68,6 +68,12 @@ data class TickTickUserProfile(
     val nickname: String? = null
 )
 
+/** Combined strict dashboard payload fetched in one project-list + `/data` pass. */
+data class TickTickDashboardData(
+    val completedTodayCount: Int,
+    val openTasks: List<TickTickTaskItem>,
+)
+
 /** One completed-today task awaiting final sort (project order → newest-first by completion). */
 private data class PendingCompletedTask(val title: String, val project: String, val completedMillis: Long)
 
@@ -565,6 +571,47 @@ class TickTickApiClient(private val focusHttpClient: OkHttpClient = sharedHttpCl
             val projectBodies = fetchProjectDataBodiesStrict(token)
             projectBodies.flatMap { (_, body) -> parseProjectTasksJson(body) }
         }
+
+    /**
+     * Fetches both today's completed task count and all open tasks in a single
+     * `/project` + `/project/{id}/data` fan-out (half the HTTP requests of running both
+     * calls separately). Strictly propagates failures.
+     */
+    suspend fun fetchDashboardDataStrict(token: String): TickTickDashboardData =
+        withContext(Dispatchers.IO) {
+            if (token.isBlank()) throw IllegalArgumentException("Blank TickTick token")
+            val startOfToday = java.util.Calendar.getInstance().apply {
+                set(java.util.Calendar.HOUR_OF_DAY, 0)
+                set(java.util.Calendar.MINUTE, 0)
+                set(java.util.Calendar.SECOND, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            val now = System.currentTimeMillis()
+            val projectBodies = fetchProjectDataBodiesStrict(token)
+            summarizeDashboardProjectBodies(projectBodies, startOfToday, now)
+        }
+
+    internal fun summarizeDashboardProjectBodies(
+        projectBodies: List<Pair<TickTickProject, String>>,
+        startOfTodayMillis: Long,
+        nowMillis: Long,
+    ): TickTickDashboardData {
+        var completedCount = 0
+        val openTasks = ArrayList<TickTickTaskItem>()
+        for ((_, body) in projectBodies) {
+            for (task in parseProjectTasksJson(body, includeCompleted = true)) {
+                if (task.status == 2) {
+                    val completedMillis = parseCompletedMillis(task.completedTime)
+                    if (completedMillis != null && completedMillis in startOfTodayMillis..nowMillis) {
+                        completedCount++
+                    }
+                } else {
+                    openTasks.add(task)
+                }
+            }
+        }
+        return TickTickDashboardData(completedTodayCount = completedCount, openTasks = openTasks)
+    }
 
     private suspend fun fetchProjectDataBodiesStrict(token: String): List<Pair<TickTickProject, String>> =
         withContext(Dispatchers.IO) {

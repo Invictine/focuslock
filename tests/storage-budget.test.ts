@@ -103,4 +103,71 @@ describe("storage and call budget regressions", () => {
     expect(await t.run((ctx) => ctx.db.query("deviceProfiles").collect())).toEqual(profiles);
     expect((await t.query(api.devices.listDevices, {}))[0].lastSeen).toBe(heartbeat.lastSeen + 1_000);
   });
+
+  it("skips unchanged permanentBlocks, catalog, and usage payloads when conditional clocks match", async () => {
+    const t = convexTest(schema, modules).withIdentity({ subject: "alice" });
+    await t.mutation(api.focus.addPermanentBlocks, {
+      targets: [{ targetKind: "website", targetKey: "example.com", targetLabel: "Example" }],
+    });
+    await t.mutation(api.usage.recordUsageBatch, { deviceId: "browser", buckets: [bucket] });
+
+    const initial = await t.query(api.focus.getSnapshot, {
+      knownGroupsUpdatedAt: -1,
+      knownPermanentUpdatedAt: -1,
+      knownCatalogUpdatedAt: -1,
+      knownUsageUpdatedAt: -1,
+      usageDate: "2026-09-29",
+      includeKnownTargets: true,
+    });
+    expect(initial.permanentBlocks).toHaveLength(1);
+    expect(initial.knownTargets).toHaveLength(1);
+    expect(initial.usageSummary?.totalTrackedSeconds).toBe(120);
+    expect(initial.permanentUpdatedAt).toBeGreaterThan(0);
+    expect(initial.catalogUpdatedAt).toBeGreaterThan(0);
+    expect(initial.usageUpdatedAt).toBeGreaterThan(0);
+
+    const unchanged = await t.query(api.focus.getSnapshot, {
+      knownVersion: initial.version,
+      knownGroupsUpdatedAt: 0,
+      knownPermanentUpdatedAt: initial.permanentUpdatedAt,
+      knownCatalogUpdatedAt: initial.catalogUpdatedAt,
+      knownUsageUpdatedAt: initial.usageUpdatedAt,
+      usageDate: "2026-09-29",
+      includeKnownTargets: true,
+    });
+    expect(unchanged.unchanged).toBe(true);
+    expect(unchanged).not.toHaveProperty("permanentBlocks");
+    expect(unchanged).not.toHaveProperty("knownTargets");
+    expect(unchanged).not.toHaveProperty("usageSummary");
+
+    const pulse1 = await t.query(api.focus.getSyncPulse, {
+      sitesUpdatedAt: -1, prefsUpdatedAt: -1, knownPermanentUpdatedAt: -1,
+    });
+    expect(pulse1.permanentBlocks).toHaveLength(1);
+    const pulse2 = await t.query(api.focus.getSyncPulse, {
+      sitesUpdatedAt: pulse1.sitesUpdatedAt,
+      prefsUpdatedAt: pulse1.prefsUpdatedAt,
+      knownPermanentUpdatedAt: pulse1.permanentUpdatedAt,
+    });
+    expect(pulse2).not.toHaveProperty("permanentBlocks");
+    expect(pulse2).not.toHaveProperty("sites");
+    expect(pulse2).not.toHaveProperty("prefs");
+
+    await t.mutation(api.focus.addPermanentBlocks, {
+      targets: [{ targetKind: "website", targetKey: "reddit.com", targetLabel: "Reddit" }],
+    });
+    const pulse3 = await t.query(api.focus.getSyncPulse, {
+      sitesUpdatedAt: pulse1.sitesUpdatedAt,
+      prefsUpdatedAt: pulse1.prefsUpdatedAt,
+      knownPermanentUpdatedAt: pulse1.permanentUpdatedAt,
+    });
+    expect(pulse3.permanentBlocks).toHaveLength(2);
+
+    const policyUsage = await t.query(api.usage.getPolicyUsageSummary, { date: "2026-09-29" });
+    expect(policyUsage).toMatchObject({
+      date: "2026-09-29",
+      targets: [{ targetKind: "website", targetKey: "example.com", trackedSeconds: 120 }],
+      groups: [],
+    });
+  });
 });

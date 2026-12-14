@@ -1,5 +1,3 @@
-import { createClerkClient } from '@clerk/chrome-extension/client';
-
 const publishableKey = process.env.CLERK_PUBLISHABLE_KEY;
 const syncHost = process.env.CLERK_SYNC_HOST;
 const M = self.FocusLockMatcher;
@@ -7,7 +5,7 @@ const S = self.FocusLockStore;
 const P = self.FocusLockPolicy;
 const R = self.FocusLockRestricted || null;
 const app = document.getElementById('app');
-let clerk = null;
+let authState = { loaded: false, signedIn: false, user: null };
 let renderedAccountId = null;
 let accountError = '';
 
@@ -332,12 +330,12 @@ async function submitManualYoutubeChannel() {
 }
 
 function render() {
-  if (!clerk?.loaded) return;
+  if (!authState.loaded) return;
   const frogInput = document.activeElement?.id === 'frogTitleInput' ? document.activeElement : null;
   const frogDraft = frogInput?.value || '';
   const frogSelection = frogInput ? [frogInput.selectionStart, frogInput.selectionEnd] : null;
   app.setAttribute('aria-busy', String(busy));
-  const signedIn = Boolean(clerk.user && clerk.session);
+  const signedIn = Boolean(authState.signedIn);
   const strict = localState?.strictMode === true
     && (!Number(localState.strictEndsAt) || Number(localState.strictEndsAt) > Date.now());
   const strictActive = featureStatus?.strictMode === true || strict;
@@ -349,7 +347,7 @@ function render() {
   const androidDevice = cloud?.devices?.find((device) => device.platform === 'android');
   const browser = signedIn ? deviceStatus(browserDevice, 'Chrome extension') : { state: 'off', title: 'Chrome extension', detail: 'Sign in to sync tracking' };
   const android = signedIn ? deviceStatus(androidDevice, 'Android app') : { state: 'off', title: 'Android app', detail: 'Waiting for account connection' };
-  const initials = clerk.user?.firstName?.[0] || clerk.user?.primaryEmailAddress?.emailAddress?.[0] || 'F';
+  const initials = authState.user?.firstName?.[0] || authState.user?.email?.[0] || 'F';
   const frog = featureStatus?.frog;
   const showFrog = frog?.enabled === true;
   const frogPercent = frog?.requiredSeconds > 0 ? Math.min(100, Math.round(frog.trackedSeconds / frog.requiredSeconds * 100)) : 0;
@@ -359,7 +357,7 @@ function render() {
       <div class="brand"><span class="brand-mark">${icon('lock')}</span><div><strong>FocusLock</strong><small>Website tracking</small></div></div>
       <div class="header-actions">
         <button class="icon-button" id="sync" aria-label="Sync now" title="Sync now" ${busy || !signedIn ? 'disabled' : ''}>${icon('refresh')}</button>
-        <button class="avatar" id="account" aria-label="${signedIn ? 'Account menu' : 'Sign in'}">${clerk.user?.imageUrl ? `<img src="${escapeHtml(clerk.user.imageUrl)}" alt=""/>` : escapeHtml(initials.toUpperCase())}</button>
+        <button class="avatar" id="account" aria-label="${signedIn ? 'Account menu' : 'Sign in'}">${authState.user?.imageUrl ? `<img src="${escapeHtml(authState.user.imageUrl)}" alt=""/>` : escapeHtml(initials.toUpperCase())}</button>
       </div>
     </header>
 
@@ -440,8 +438,12 @@ function bindEvents(signedIn) {
   document.getElementById('signin')?.addEventListener('click', () => openAccountPage('signin'));
   document.getElementById('account-retry')?.addEventListener('click', () => openAccountPage('signin'));
   document.getElementById('signout')?.addEventListener('click', async () => {
-    try { await clerk.signOut(); await chrome.runtime.sendMessage({ type: 'cloudSignOut' }); cloud = null; render(); }
-    catch (error) { flash(error?.message || 'Could not sign out.'); }
+    try {
+      await chrome.runtime.sendMessage({ type: 'cloudSignOut' });
+      authState = { loaded: true, signedIn: false, user: null };
+      cloud = null;
+      render();
+    } catch (error) { flash(error?.message || 'Could not sign out.'); }
   });
   document.getElementById('sync')?.addEventListener('click', () => refreshCloud(true));
   document.getElementById('allow-site')?.addEventListener('click', async () => {
@@ -517,14 +519,13 @@ function openAccountPage(view) {
 }
 
 async function refreshCloud(forceSync) {
-  if (!clerk?.session) return;
-  const accountId = clerk.user?.id;
-  const session = clerk.session;
+  if (!authState.signedIn) return;
+  const accountId = authState.user?.id || '';
   busy = true;
   render();
   try {
     const result = await chrome.runtime.sendMessage({ type: 'cloudSnapshot', sync: Boolean(forceSync) });
-    if (clerk.user?.id === accountId && clerk.session === session) cloud = result;
+    if ((authState.user?.id || '') === accountId && authState.signedIn) cloud = result;
   } catch (error) {
     cloud = { error: error?.message || 'Could not reach the background tracker' };
   } finally {
@@ -559,25 +560,23 @@ async function init() {
   featureStatus = await chrome.runtime.sendMessage({ type: 'featureStatus' }).catch(() => null);
   let authTimeout;
   try {
-    clerk = await Promise.race([
-      createClerkClient({ publishableKey, syncHost, background: true }),
+    const refreshed = await Promise.race([
+      chrome.runtime.sendMessage({ type: 'cloudAuthRefresh' }),
       new Promise((_, reject) => { authTimeout = setTimeout(() => reject(new Error('Account connection timed out')), 5000); }),
     ]);
+    authState = {
+      loaded: true,
+      signedIn: Boolean(refreshed?.signedIn),
+      user: refreshed?.user || null,
+    };
   } catch {
     accountError = 'Account connection is unavailable. Local tracking and boundaries are still ready.';
-    clerk = { loaded: true, user: null, session: null, addListener: () => () => {} };
+    authState = { loaded: true, signedIn: false, user: null };
   } finally { clearTimeout(authTimeout); }
-  renderedAccountId = clerk.user?.id || null;
-  clerk.addListener?.(() => {
-    const accountId = clerk.user?.id || null;
-    if (accountId !== renderedAccountId) { cloud = null; renderedAccountId = accountId; }
-    render();
-    if (clerk.session && !cloud && !busy) void refreshCloud(true);
-  });
+  renderedAccountId = authState.user?.id || null;
   render();
-  if (clerk.session) {
+  if (authState.signedIn) {
     try {
-      await chrome.runtime.sendMessage({ type: 'cloudAuthRefresh' });
       await refreshCloud(true);
     } catch { accountError = 'Account sync is unavailable. Local tracking and boundaries are still active.'; render(); }
   }

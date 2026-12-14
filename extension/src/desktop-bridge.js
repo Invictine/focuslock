@@ -3,7 +3,9 @@
 
   const HOST_NAME = 'com.focuslock.browser';
   const ALARM_NAME = 'focuslock-desktop-bridge-reconnect';
-  const HEARTBEAT_MS = 2000;
+  const HEARTBEAT_MS = 10000;
+  const BOUNDS_DEBOUNCE_MS = 150;
+  const KEEPALIVE_RESEND_MS = 15000;
   const ALARM_PERIOD_MINUTES = 1;
   const RETRY_MS = 5000;
   const FAST_MISSING_HOST_ATTEMPTS = 6;
@@ -18,7 +20,10 @@
     let generation = 0;
     let collectionGeneration = 0;
     let heartbeatTimer = null;
+    let boundsDebounceTimer = null;
     let reconnectTimer = null;
+    let lastPostedSignature = '';
+    let lastPostedAt = 0;
     let collecting = false;
     let collectionDirty = false;
     let listeners = [];
@@ -87,7 +92,7 @@
       };
     }
 
-    function requestHeartbeat() {
+    function requestHeartbeat(force = false) {
       if (!running || !port) return;
       if (collecting) {
         collectionDirty = true;
@@ -104,9 +109,16 @@
         if (collectionDirty) {
           collectionDirty = false;
           collecting = false;
-          requestHeartbeat();
+          requestHeartbeat(force);
           return;
         }
+        const sig = JSON.stringify(payload);
+        const now = Date.now();
+        if (!force && sig === lastPostedSignature && now - lastPostedAt < KEEPALIVE_RESEND_MS) {
+          return;
+        }
+        lastPostedSignature = sig;
+        lastPostedAt = now;
         try {
           currentPort.postMessage(payload);
         } catch (_) {
@@ -201,6 +213,8 @@
       port = nextPort;
       connectedAt = Date.now();
       generation += 1;
+      lastPostedSignature = '';
+      lastPostedAt = 0;
       const ownGeneration = generation;
       ensureReconnectAlarm();
       portListeners = [];
@@ -239,7 +253,7 @@
     function onAlarm(alarm) {
       if (!alarm || alarm.name !== ALARM_NAME || !running) return;
       if (!port) connect();
-      else requestHeartbeat();
+      else requestHeartbeat(true);
     }
 
     function start(chromeApi, onPolicy, onRestrictedBrowsing) {
@@ -253,13 +267,20 @@
       restrictedHandler = typeof onRestrictedBrowsing === 'function' ? onRestrictedBrowsing : null;
       running = true;
 
-      const changed = () => requestHeartbeat();
+      const changed = () => requestHeartbeat(true);
+      const boundsChanged = () => {
+        if (boundsDebounceTimer !== null) clearTimeout(boundsDebounceTimer);
+        boundsDebounceTimer = setTimeout(() => {
+          boundsDebounceTimer = null;
+          requestHeartbeat(false);
+        }, BOUNDS_DEBOUNCE_MS);
+      };
       listen(api.tabs && api.tabs.onActivated, changed);
       listen(api.tabs && api.tabs.onUpdated, (tabId, changeInfo) => {
         if (!changeInfo || changeInfo.title !== undefined || changeInfo.status === 'complete') changed();
       });
       listen(api.windows && api.windows.onFocusChanged, changed);
-      listen(api.windows && api.windows.onBoundsChanged, changed);
+      listen(api.windows && api.windows.onBoundsChanged, boundsChanged);
       listen(api.windows && api.windows.onCreated, changed);
       listen(api.windows && api.windows.onRemoved, changed);
       listen(api.permissions && api.permissions.onAdded, changed);
@@ -274,6 +295,10 @@
       if (!running && !api) return;
       running = false;
       clearHeartbeatTimer();
+      if (boundsDebounceTimer !== null) {
+        clearTimeout(boundsDebounceTimer);
+        boundsDebounceTimer = null;
+      }
       if (reconnectTimer !== null) {
         clearTimeout(reconnectTimer);
         reconnectTimer = null;

@@ -95,11 +95,16 @@ fn friendly_app_name(app_id: &str) -> String {
 #[cfg(windows)]
 mod platform {
     use super::*;
-    use std::{cell::RefCell, collections::BTreeMap, path::Path};
+    use std::{
+        cell::RefCell,
+        collections::{BTreeMap, HashMap},
+        path::Path,
+        sync::{Mutex, OnceLock},
+    };
     use windows::{
         core::{BOOL, PCWSTR, PWSTR},
         Win32::{
-            Foundation::{CloseHandle, HWND, LPARAM, RECT},
+            Foundation::{CloseHandle, ERROR_INSUFFICIENT_BUFFER, FILETIME, HWND, LPARAM, RECT},
             Graphics::Gdi::{
                 CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP,
                 BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, HGDIOBJ,
@@ -109,7 +114,7 @@ mod platform {
                     CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
                 },
                 Threading::{
-                    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+                    GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
                     PROCESS_QUERY_LIMITED_INFORMATION,
                 },
             },
@@ -413,10 +418,18 @@ mod platform {
             if length <= 0 {
                 return String::new();
             }
+            if length < 256 {
+                let mut stack_buf = [0_u16; 256];
+                let copied = GetWindowTextW(hwnd, &mut stack_buf);
+                return String::from_utf16_lossy(&stack_buf[..copied.max(0) as usize]);
+            }
             let mut buffer = vec![0_u16; length as usize + 1];
             let copied = GetWindowTextW(hwnd, &mut buffer);
             String::from_utf16_lossy(&buffer[..copied.max(0) as usize])
         }
+    }
+    thread_local! {
+        static PROCESS_PATH_CACHE: RefCell<HashMap<u32, (u64, String)>> = RefCell::new(HashMap::new());
     }
     unsafe fn process_path(hwnd: HWND) -> Option<String> {
         unsafe {
@@ -426,17 +439,58 @@ mod platform {
                 return None;
             }
             let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-            let mut buffer = vec![0_u16; 32_768];
-            let mut length = buffer.len() as u32;
+            let mut created = FILETIME::default();
+            let mut exit = FILETIME::default();
+            let mut kernel = FILETIME::default();
+            let mut user = FILETIME::default();
+            let start_key = if GetProcessTimes(process, &mut created, &mut exit, &mut kernel, &mut user).is_ok() {
+                Some(((created.dwHighDateTime as u64) << 32) | (created.dwLowDateTime as u64))
+            } else {
+                None
+            };
+            if let Some(key) = start_key {
+                let cached = PROCESS_PATH_CACHE.with(|cell| {
+                    cell.borrow().get(&pid).and_then(|(ts, path)| (*ts == key).then(|| path.clone()))
+                });
+                if let Some(path) = cached {
+                    let _ = CloseHandle(process);
+                    return Some(path);
+                }
+            }
+            let mut stack_buf = [0_u16; 1024];
+            let mut length = stack_buf.len() as u32;
             let result = QueryFullProcessImageNameW(
                 process,
                 PROCESS_NAME_WIN32,
-                PWSTR(buffer.as_mut_ptr()),
+                PWSTR(stack_buf.as_mut_ptr()),
                 &mut length,
             );
+            let path = match result {
+                Ok(()) => Some(String::from_utf16_lossy(&stack_buf[..length as usize])),
+                Err(err) if err.code() == ERROR_INSUFFICIENT_BUFFER.to_hresult() => {
+                    let mut heap_buf = vec![0_u16; 32_768];
+                    let mut heap_len = heap_buf.len() as u32;
+                    let res = QueryFullProcessImageNameW(
+                        process,
+                        PROCESS_NAME_WIN32,
+                        PWSTR(heap_buf.as_mut_ptr()),
+                        &mut heap_len,
+                    );
+                    res.ok().map(|()| String::from_utf16_lossy(&heap_buf[..heap_len as usize]))
+                }
+                Err(_) => None,
+            };
             let _ = CloseHandle(process);
-            result.ok()?;
-            Some(String::from_utf16_lossy(&buffer[..length as usize]))
+            if let (Some(key), Some(ref resolved)) = (start_key, &path) {
+                PROCESS_PATH_CACHE.with(|cell| {
+                    let mut map = cell.borrow_mut();
+                    if map.len() >= 128 {
+                        map.clear();
+                    }
+                    map.insert(pid, (key, resolved.clone()));
+                });
+            }
+            path
         }
     }
     // Building the UIA client (CoInitializeEx + CoCreateInstance CUIAutomation)
@@ -445,6 +499,7 @@ mod platform {
     // re-initialising COM on every 1s sample.
     thread_local! {
         static CACHED_AUTOMATION: RefCell<Option<IUIAutomation>> = RefCell::new(None);
+        static CACHED_URL_BAR: RefCell<Option<(isize, IUIAutomationElement)>> = RefCell::new(None);
     }
 
     unsafe fn cached_automation() -> windows::core::Result<IUIAutomation> {
@@ -462,8 +517,32 @@ mod platform {
         }
     }
 
+    unsafe fn read_url_from_element(element: &IUIAutomationElement) -> Option<Option<String>> {
+        unsafe {
+            let has_keyboard_focus = element
+                .CurrentHasKeyboardFocus()
+                .ok()?
+                .as_bool();
+            let pattern: IUIAutomationValuePattern =
+                element.GetCurrentPatternAs(UIA_ValuePatternId).ok()?;
+            let value = pattern.CurrentValue().ok()?.to_string();
+            Some(committed_browser_url(&value, has_keyboard_focus))
+        }
+    }
+
     unsafe fn browser_url(hwnd: HWND) -> windows::core::Result<Option<String>> {
         unsafe {
+            let hwnd_key = hwnd.0 as isize;
+            if let Some(cached_elem) = CACHED_URL_BAR.with(|cell| {
+                cell.borrow()
+                    .as_ref()
+                    .and_then(|(k, elem)| (*k == hwnd_key).then(|| elem.clone()))
+            }) {
+                if let Some(url_opt) = read_url_from_element(&cached_elem) {
+                    return Ok(url_opt);
+                }
+                CACHED_URL_BAR.with(|cell| *cell.borrow_mut() = None);
+            }
             let automation = cached_automation()?;
             let root: IUIAutomationElement = automation.ElementFromHandle(hwnd)?;
             let condition = automation.CreatePropertyCondition(
@@ -495,27 +574,9 @@ mod platform {
                 if !likely {
                     continue;
                 }
-                // A focused address-like edit control contains an omnibox
-                // candidate, not necessarily the page the browser is showing.
-                // This also protects a React/Tauri picker when Chromium exposes
-                // its input in the same UI Automation branch. The next sample
-                // after Enter sees the same address bar unfocused and enforces
-                // a genuinely navigated blocked domain.
-                let has_keyboard_focus = element
-                    .CurrentHasKeyboardFocus()
-                    .map(|focused| focused.as_bool())
-                    .unwrap_or(false);
-                let pattern: IUIAutomationValuePattern =
-                    match element.GetCurrentPatternAs(UIA_ValuePatternId) {
-                        Ok(v) => v,
-                        Err(_) => continue,
-                    };
-                let value = pattern
-                    .CurrentValue()
-                    .map(|v| v.to_string())
-                    .unwrap_or_default();
-                if let Some(url) = committed_browser_url(&value, has_keyboard_focus) {
-                    return Ok(Some(url));
+                if let Some(url_opt) = read_url_from_element(&element) {
+                    CACHED_URL_BAR.with(|cell| *cell.borrow_mut() = Some((hwnd_key, element)));
+                    return Ok(url_opt);
                 }
             }
             Ok(None)
@@ -524,26 +585,44 @@ mod platform {
 
     /// Resolve `app_id` (an executable basename such as "chrome.exe") against
     /// the currently running windows and return the executable's icon as a
-    /// BMP data URL. Any failure yields `None` — callers render a letter.
+    /// compact 32x32 max BMP data URL. Results are cached process-wide.
     pub fn app_icon_data_url(app_id: &str) -> Option<String> {
         let wanted = app_id.trim().to_ascii_lowercase();
         if wanted.is_empty() {
             return None;
         }
-        let exe_path = get_running_windows().ok()?.into_iter().find_map(|app| {
-            let by_basename = app
-                .executable_path
-                .as_deref()
-                .and_then(|path| Path::new(path).file_name()?.to_str())
-                .map(|name| name.to_ascii_lowercase() == wanted)
-                .unwrap_or(false);
-            if by_basename || app.app_id == wanted {
-                app.executable_path
-            } else {
-                None
+        static ICON_CACHE: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
+        let cache = ICON_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(guard) = cache.lock() {
+            if let Some(cached) = guard.get(&wanted) {
+                return cached.clone();
             }
-        })?;
-        extract_icon_data_url(&exe_path)
+        }
+        let exe_path = get_running_windows().ok().and_then(|windows| {
+            windows.into_iter().find_map(|app| {
+                let by_basename = app
+                    .executable_path
+                    .as_deref()
+                    .and_then(|path| Path::new(path).file_name()?.to_str())
+                    .map(|name| name.to_ascii_lowercase() == wanted)
+                    .unwrap_or(false);
+                if by_basename || app.app_id == wanted {
+                    app.executable_path
+                } else {
+                    None
+                }
+            })
+        });
+        let resolved = exe_path.as_deref().and_then(extract_icon_data_url);
+        if resolved.is_some() {
+            if let Ok(mut guard) = cache.lock() {
+                if guard.len() >= 256 {
+                    guard.clear();
+                }
+                guard.insert(wanted, resolved.clone());
+            }
+        }
+        resolved
     }
 
     fn extract_icon_data_url(exe_path: &str) -> Option<String> {
@@ -552,19 +631,26 @@ mod platform {
                 .encode_utf16()
                 .chain(std::iter::once(0))
                 .collect();
-            let mut hicon = HICON(std::ptr::null_mut());
+            let mut hicon_large = HICON(std::ptr::null_mut());
+            let mut hicon_small = HICON(std::ptr::null_mut());
             let extracted = ExtractIconExW(
                 PCWSTR(wide.as_ptr()),
                 0,
-                Some(&mut hicon as *mut HICON),
-                None,
+                Some(&mut hicon_large as *mut HICON),
+                Some(&mut hicon_small as *mut HICON),
                 1,
             );
-            if extracted == 0 || hicon.0.is_null() {
+            if extracted == 0 {
                 return None;
             }
-            let data_url = icon_to_bmp_data_url(hicon);
-            let _ = DestroyIcon(hicon);
+            let target = if !hicon_small.0.is_null() { hicon_small } else { hicon_large };
+            let data_url = if target.0.is_null() { None } else { icon_to_bmp_data_url(target) };
+            if !hicon_large.0.is_null() {
+                let _ = DestroyIcon(hicon_large);
+            }
+            if !hicon_small.0.is_null() {
+                let _ = DestroyIcon(hicon_small);
+            }
             data_url
         }
     }
@@ -686,7 +772,26 @@ mod platform {
             if !hbm_mask.0.is_null() {
                 let _ = DeleteObject(HGDIOBJ(hbm_mask.0));
             }
-            let (width, height, color_bits) = pixels?;
+            let (raw_w, raw_h, raw_bits) = pixels?;
+            let (width, height, color_bits) = if raw_w > 32 || raw_h > 32 {
+                let tw = 32usize;
+                let th = 32usize;
+                let sw = raw_w as usize;
+                let sh = raw_h as usize;
+                let mut down = vec![0u8; tw * th * 4];
+                for y in 0..th {
+                    let sy = (y * sh) / th;
+                    for x in 0..tw {
+                        let sx = (x * sw) / tw;
+                        let src = (sy * sw + sx) * 4;
+                        let dst = (y * tw + x) * 4;
+                        down[dst..dst + 4].copy_from_slice(&raw_bits[src..src + 4]);
+                    }
+                }
+                (tw as i32, th as i32, down)
+            } else {
+                (raw_w, raw_h, raw_bits)
+            };
             let mut bmp = Vec::with_capacity(54 + color_bits.len());
             bmp.extend_from_slice(b"BM");
             bmp.extend_from_slice(&(54u32 + color_bits.len() as u32).to_le_bytes());

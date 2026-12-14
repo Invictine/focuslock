@@ -208,28 +208,23 @@ internal class DashboardTasksViewModel(
     }
 }
 
-private suspend fun fetchDashboardTasks(token: String, bypassCache: Boolean): DashboardTasks {
+private suspend fun fetchDashboardTasks(token: String, @Suppress("UNUSED_PARAMETER") bypassCache: Boolean): DashboardTasks {
     val client = TickTickApiClient()
-    return coroutineScope {
-        val completed = async {
-            client.fetchCompletedTaskTitlesToday(token, bypassCache = bypassCache, strict = true).size
-        }
-        val open = async { client.fetchOpenTasksStrict(token) }
-        val openTasks = open.await()
-        val next = openTasks.minWithOrNull(
-            compareBy<TickTickTaskItem> { it.dueDate.isNullOrBlank() && it.startDate.isNullOrBlank() }
-                .thenBy { it.dueDate?.takeIf(String::isNotBlank) ?: it.startDate.orEmpty() }
-        )
-        DashboardTasks(
-            status = TickTickTasksState.Loaded,
-            completed = completed.await(),
-            openTasks = openTasks,
-            nextTitle = next?.title,
-            nextDetail = next?.dueDate?.takeIf(String::isNotBlank)?.let { "Due ${formatTaskDate(it)}" }
-                ?: next?.startDate?.takeIf(String::isNotBlank)?.let { "Starts ${formatTaskDate(it)}" }
-                ?: next?.let { "Next up in TickTick" },
-        )
-    }
+    val data = client.fetchDashboardDataStrict(token)
+    val openTasks = data.openTasks
+    val next = openTasks.minWithOrNull(
+        compareBy<TickTickTaskItem> { it.dueDate.isNullOrBlank() && it.startDate.isNullOrBlank() }
+            .thenBy { it.dueDate?.takeIf(String::isNotBlank) ?: it.startDate.orEmpty() }
+    )
+    return DashboardTasks(
+        status = TickTickTasksState.Loaded,
+        completed = data.completedTodayCount,
+        openTasks = openTasks,
+        nextTitle = next?.title,
+        nextDetail = next?.dueDate?.takeIf(String::isNotBlank)?.let { "Due ${formatTaskDate(it)}" }
+            ?: next?.startDate?.takeIf(String::isNotBlank)?.let { "Starts ${formatTaskDate(it)}" }
+            ?: next?.let { "Next up in TickTick" },
+    )
 }
 
 private fun formatTaskDate(raw: String): String {
