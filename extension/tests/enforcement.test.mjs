@@ -470,4 +470,31 @@ const xAfterUnblock = await send({ type: 'verdict', url: 'https://x.com/home' },
 assert.equal(xAfterUnblock.blocked, false);
 assert.equal(xAfterUnblock.restrictedSite, '');
 
+// Pre-existing restricted tabs whose content script is unreachable recover
+// via a cooldown-guarded tab reload without aborting in-flight navigations.
+const reloadedTabIds = [];
+chrome.tabs.reload = async (tabId) => { reloadedTabIds.push(tabId); };
+chrome.tabs.sendMessage = async () => { throw new Error('The message port closed before a response was received.'); };
+const xTab = { id: 52, url: 'https://x.com/home', active: true, status: 'complete', discarded: false };
+tabsById.set(52, xTab);
+activeTabs = [xTab];
+await resetState({
+  ...fundedState,
+  lists: [],
+  cloudSites: [{ domain: 'x.com', isBlocked: true }],
+  cloudPolicy: { state: { creditBalanceSeconds: 0, lastResetDate: '2026-09-27' }, groups: [], limits: [], schedules: [] },
+});
+assert.deepEqual(reloadedTabIds, [], 'mid-navigation port closure does not trigger spurious reload');
+chrome.tabs.sendMessage = async () => { throw new Error('Could not establish connection. Receiving end does not exist.'); };
+await handlers.alarm({ name: 'focuslock-maint' });
+await new Promise(resolve => setImmediate(resolve));
+assert.deepEqual(reloadedTabIds, [52], 'missing content script on active X tab recovers via reload');
+await handlers.activated({ tabId: 52 });
+await new Promise(resolve => setImmediate(resolve));
+assert.deepEqual(reloadedTabIds, [52], 'reload cooldown prevents immediate duplicate reloads');
+fakeNow += 4500;
+await handlers.activated({ tabId: 52 });
+await new Promise(resolve => setImmediate(resolve));
+assert.deepEqual(reloadedTabIds, [52, 52], 'tabs.onActivated recovers unmounted X tab after cooldown');
+
 console.log('extension enforcement regression tests passed');

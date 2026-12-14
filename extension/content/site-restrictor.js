@@ -18,9 +18,11 @@
     aiRevision: '',
     aiError: '',
     lastUrl: '',
+    redirectingTo: '',
     removedCount: 0,
     observer: null,
     urlPollTimer: null,
+    attrObserver: null,
     playerResizeObserver: null,
     playerObservedNodes: new WeakSet(),
     playerResizeRaf: 0,
@@ -612,7 +614,10 @@
     }
     if (route.kind === 'shorts-video' && route.watchUrl && location.href !== route.watchUrl) {
       stopMedia();
-      location.replace(route.watchUrl);
+      if (state.redirectingTo !== route.watchUrl) {
+        state.redirectingTo = route.watchUrl;
+        location.replace(route.watchUrl);
+      }
       return;
     }
 
@@ -830,6 +835,9 @@
       const primaryHasSearch = Boolean(primary?.querySelector('form[role="search"]'));
       if (primary) {
         removeMatching('[aria-label^="Timeline:"], [role="tablist"]', primary);
+        if (!primaryHasSearch) {
+          removeMatching('[data-testid="cellInnerDiv"], article[data-testid="tweet"]', primary);
+        }
         for (const textarea of primary.querySelectorAll('[data-testid="tweetTextarea_0"]')) {
           const box = textarea.closest('[data-testid="cellInnerDiv"]') || textarea.closest('div[aria-label]') || textarea.parentElement;
           removeDomElement(box || textarea);
@@ -946,6 +954,7 @@
   function handleUrlTransition() {
     if (location.href === state.lastUrl) return;
     state.lastUrl = location.href;
+    state.redirectingTo = '';
     if (state.active) {
       applyPass();
       state.onRouteChange?.();
@@ -978,6 +987,31 @@
       });
       state.observer.observe(docEl() || document, { childList: true, subtree: true });
     }
+    if (!state.attrObserver && typeof MutationObserver !== 'undefined' && docEl()) {
+      let attrScheduled = false;
+      const attrsMatchExpected = () => {
+        const el = docEl();
+        if (!el) return true;
+        const expectedRestricted = state.restrictedMode ? state.site : null;
+        if ((el.getAttribute('data-focuslock-restricted') || null) !== expectedRestricted) return false;
+        if ((el.getAttribute('data-focuslock-yt-filter') || null) !== (state.restrictedMode ? null : 'on')) return false;
+        if ((el.getAttribute('data-focuslock-ai') || null) !== (state.aiTracking ? 'on' : 'off')) return false;
+        const route = currentRoute();
+        return !route.kind || el.getAttribute('data-focuslock-route') === route.kind;
+      };
+      state.attrObserver = new MutationObserver(() => {
+        if (!state.active || state.applying || attrScheduled || attrsMatchExpected()) return;
+        attrScheduled = true;
+        queueMicrotask(() => {
+          attrScheduled = false;
+          if (state.active && !attrsMatchExpected()) applyPass();
+        });
+      });
+      state.attrObserver.observe(docEl(), {
+        attributes: true,
+        attributeFilter: ['data-focuslock-restricted', 'data-focuslock-yt-filter', 'data-focuslock-route', 'data-focuslock-ai', 'data-focuslock-video-gate'],
+      });
+    }
     if (!state.urlPollTimer) {
       state.urlPollTimer = setInterval(handleUrlTransition, 250);
       window.addEventListener('focuslock:locationchange', handleUrlTransition);
@@ -990,6 +1024,8 @@
   function stopObservers() {
     state.observer?.disconnect();
     state.observer = null;
+    state.attrObserver?.disconnect();
+    state.attrObserver = null;
     state.playerResizeObserver?.disconnect();
     state.playerResizeObserver = null;
     state.playerObservedNodes = new WeakSet();
@@ -1034,13 +1070,18 @@
     state.aiRevision = nextRev;
     state.aiError = nextErr;
     state.lastUrl = location.href;
+    state.redirectingTo = '';
     if (onRouteChange) state.onRouteChange = onRouteChange;
     if (aiChanged) {
       state.searchSessionKey = '';
       state.watchDecisions.clear();
     }
+    const rootEl = docEl();
+    const attrsMissing = !rootEl
+      || (state.restrictedMode ? rootEl.getAttribute('data-focuslock-restricted') !== site : rootEl.getAttribute('data-focuslock-yt-filter') !== 'on')
+      || !rootEl.getAttribute('data-focuslock-route');
     startObservers();
-    if (siteChanged || aiChanged || urlChanged || filterChanged) applyPass();
+    if (siteChanged || aiChanged || urlChanged || filterChanged || attrsMissing) applyPass();
   }
 
   function deactivate() {
@@ -1048,6 +1089,7 @@
     state.site = '';
     state.restrictedMode = false;
     state.filterOnly = false;
+    state.redirectingTo = '';
     state.youtubeFilter = { rules: [], revision: '' };
     state.aiTracking = false;
     state.aiRevision = '';

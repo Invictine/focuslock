@@ -127,7 +127,11 @@
       try { sendResponse({ ok: true, channel }); } catch (_) { /* popup closed */ }
       return false;
     }
-    if (msg?.type === 'focuslockStateChanged') void check();
+    if (msg?.type === 'focuslockStateChanged') {
+      void check();
+      try { sendResponse({ ok: true }); } catch (_) { /* channel closed */ }
+      return false;
+    }
   });
   window.addEventListener('focuslock:locationchange', () => { void check(); });
   document.addEventListener('yt-navigate-finish', () => { void check(); });

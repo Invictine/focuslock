@@ -495,6 +495,12 @@ try {
   assert.equal(await xPage.locator('#focuslock-restricted-panel, #focuslock-x-bar, #focuslock-ai-bar, #focuslock-ai-player-gate').count(), 0,
     'No FocusLock overlays are injected on X');
   assert.equal(await xPage.locator('[data-testid="SearchBox_Search_Input"]').isVisible(), true, 'X native search input remains usable on home');
+  assert.equal(await xPage.locator('[data-testid="primaryColumn"] [data-testid="cellInnerDiv"], [data-testid="primaryColumn"] article[data-testid="tweet"]').count(), 0,
+    'X home feed tweets and cells are removed in addition to CSS hiding');
+
+  // If page scripts clear FocusLock attributes from <html>, the observer restores them.
+  await xPage.evaluate(() => { document.documentElement.removeAttribute('data-focuslock-restricted'); });
+  await xPage.waitForFunction(() => document.documentElement.getAttribute('data-focuslock-restricted') === 'x');
 
   // Simulate React unmounting a FocusLock-removed timeline element during SPA navigation:
   // dom-guard-main.js must absorb the stale removeChild without throwing NotFoundError.

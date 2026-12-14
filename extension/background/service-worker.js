@@ -381,9 +381,10 @@ async function recheckWebsites() {
   const tabs = await chrome.tabs.query({});
   const currentState = await ensureState();
   await Promise.allSettled(tabs.filter(tab => tab.id >= 0).map(async tab => {
-    if (/^https?:/.test(tab.url || '')) return enforceTab(tab.id, tab.url, tab.status === 'complete');
-    if (!(tab.url || '').startsWith(chrome.runtime.getURL('blocked/blocked.html'))) return;
-    const page = new URL(tab.url);
+    const tabUrl = tab.url || tab.pendingUrl || '';
+    if (/^https?:/.test(tabUrl)) return enforceTab(tab.id, tabUrl, tab.status === 'complete' && !tab.discarded);
+    if (!tabUrl.startsWith(chrome.runtime.getURL('blocked/blocked.html'))) return;
+    const page = new URL(tabUrl);
     const mode = page.searchParams.get('mode') || '';
     const original = page.searchParams.get('url');
     if (!/^https?:\/\//i.test(original || '')) return;
@@ -1077,18 +1078,27 @@ async function enforceTab(tabId, url, recoverIfUnmounted = false) {
   if (!v.blocked || restrictedSite) {
     mem.lastEnforced.set(tabId, url);
     if (tabId >= 0 && Restricted?.siteForUrl?.(url)) {
-      const recoverUnmountedTab = () => {
-        // Reload only already-completed tabs (e.g., pre-existing tabs whose content script was invalidated by an extension reload).
+      const recoverUnmountedTab = async (err) => {
+        // Reload only pre-existing completed tabs whose content script is missing
+        // (never abort a tab whose content script disconnected mid-navigation).
+        const msg = String(err?.message || '');
+        if (!/receiving end does not exist|could not establish connection/i.test(msg)) return;
         if (!recoverIfUnmounted || !v.blocked || !restrictedSite || !chrome.tabs?.reload) return;
         const lastReload = mem.lastRestrictedReload.get(tabId) || 0;
         if (nowMs() - lastReload < 4000) return;
+        if (typeof chrome.tabs?.get === 'function') {
+          try {
+            const liveTab = await chrome.tabs.get(tabId);
+            if (!liveTab || liveTab.discarded || liveTab.status !== 'complete' || (liveTab.url || liveTab.pendingUrl) !== url) return;
+          } catch (_) { return; }
+        }
         mem.lastRestrictedReload.set(tabId, nowMs());
         try { Promise.resolve(chrome.tabs.reload(tabId)).catch(() => {}); } catch (_) { /* ignore */ }
       };
       try {
         Promise.resolve(chrome.tabs.sendMessage?.(tabId, { type: 'focuslockStateChanged' })).catch(recoverUnmountedTab);
-      } catch (_) {
-        recoverUnmountedTab();
+      } catch (err) {
+        void recoverUnmountedTab(err);
       }
     }
     return;
@@ -1235,7 +1245,7 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
   try {
     const tabs = await chrome.tabs.query({ active: true });
     await Promise.allSettled(tabs.filter(tab => tab.id >= 0 && tab.url && !M.isInternalUrl(tab.url))
-      .map(tab => enforceTab(tab.id, tab.url)));
+      .map(tab => enforceTab(tab.id, tab.url, tab.status === 'complete' && !tab.discarded)));
   } catch (e) { /* tabs may be unavailable during browser shutdown */ }
   if (dirty) { await Store.save(state); mem.state = state; }
   updateBadge(state);
@@ -1578,6 +1588,7 @@ if (self.FocusLockCloud.startLivePolicy) {
   void (async () => {
     const state = await ensureState();
     await maintainFeatures();
+    await recheckWebsites();
     await self.FocusLockCloud.startLivePolicy({
       onPolicy: result => syncCloud('live', result),
       onIdentityChange: () => syncCloud('account-change'),
