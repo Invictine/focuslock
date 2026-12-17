@@ -31,6 +31,17 @@ test('subscribes once, refreshes tokens, receives pushes, and tracks connection'
   assert.deepEqual(h.policies, [[{ strict: true }, 'u1']]); assert.deepEqual(h.controller.status(), { active: true, connected: true, received: true });
 });
 
+test('worker wake reports an already signed-out identity once so saved rules can be detached', async () => {
+  const identities = [];
+  const controller = createLivePolicyController({
+    readIdentity: async () => null,
+    onIdentityChange: identity => identities.push(identity),
+  });
+  await controller.ensure({});
+  await controller.ensure({});
+  assert.deepEqual(identities, [null]);
+});
+
 test('day changes replace subscription and signout tears it down', async () => {
   const h = harness(); await h.controller.ensure({ day: 'a' }); const first = h.client;
   await h.controller.ensure({ day: 'b' }); assert.equal(first.closed, true); assert.equal(h.updates.length, 2);

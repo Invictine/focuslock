@@ -7,7 +7,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 
 const root = path.resolve(import.meta.dirname, '../..');
-const clerkStub = `export function createClerkClient(){const listeners=[];const client={loaded:true,user:{firstName:'UI',primaryEmailAddress:{emailAddress:'review@example.test'}},session:{id:'fixture'},addListener:fn=>(listeners.push(fn),()=>{}),client:{reload:async()=>{}},signOut:async function(){this.user=null;this.session=null;listeners.forEach(fn=>fn());}};return client}`;
+const clerkStub = `export function createClerkClient(){const listeners=[];const client={loaded:true,user:{firstName:'UI',primaryEmailAddress:{emailAddress:'review@example.test'}},session:{id:'fixture'},addListener:fn=>(listeners.push(fn),()=>{}),client:{reload:async()=>{if(window.__signedOut){client.user=null;client.session=null;listeners.forEach(fn=>fn());}}}};return client}`;
 const bundled = {};
 for (const entry of ['popup/popup.js', 'options/options-auth.js']) {
   const result = await build({ entryPoints: [path.join(root, 'extension', entry)], bundle: true, write: false, format: 'iife',
@@ -27,6 +27,9 @@ await context.addInitScript(() => {
   window.chrome = {
     runtime: { getURL: path => new URL('/extension/' + path, location.origin).href, lastError: null,
       sendMessage: async message => { window.__messages.push(message);
+        if (message.type === 'cloudAuthRefresh' && location.search.includes('auth-unavailable')) return { ok: false, error: 'offline' };
+        if (message.type === 'cloudSignOut' && window.__failSignOut) return { ok: false, error: 'offline' };
+        if (message.type === 'cloudSignOut') window.__signedOut = true;
         if (message.type === 'cloudAuthRefresh') return { ok: true, signedIn: true, user: { id: 'ui', firstName: 'UI', email: 'review@example.test' } };
         if (message.type === 'featureStatus') return { strictMode: false, frog: window.__frog || { enabled: false }, timer: window.__timer };
         if (message.type === 'focusTimerStart') window.__timer = { id: 'timer-1', startedAt: Date.now(), targetMinutes: message.minutes };
@@ -53,6 +56,16 @@ await popup.goto('http://focuslock.test/extension/popup/popup.html');
 await popup.locator('#block-site').waitFor();
 assert.equal(await popup.locator('#block-site').isEnabled(), true, 'Quick block remains available in the popup');
 assert.equal(await popup.locator('[data-open-tab]').count(), 0, 'Popup has no links to the removed dashboard');
+const unknown = await context.newPage();
+await unknown.goto('http://focuslock.test/extension/popup/popup.html?auth-unavailable');
+await unknown.locator('#block-site').waitFor();
+assert.equal(await unknown.locator('#signin').count(), 0, 'Failed account checks do not look like a confirmed sign-out');
+assert.equal(await unknown.locator('#account-retry').isVisible(), true);
+await unknown.close();
+await popup.evaluate(() => { window.__failSignOut = true; });
+await popup.locator('#signout').click();
+await popup.locator('.feedback').waitFor({ timeout: 2000 });
+assert.equal(await popup.locator('#signout').isVisible(), true, 'Failed sign-out keeps the account visible');
 await popup.locator('#settings').click();
 assert.match(await popup.evaluate(() => window.__tabs.at(-1)), /options\.html\?account=profile$/, 'Account and sync opens a persistent page');
 const account = await context.newPage();
@@ -65,6 +78,11 @@ assert.equal(await account.locator('#accountSync').isVisible(), true, 'Account p
 assert.equal(await account.locator('#tab-stats, #tab-blocks, #tab-strict, #tab-settings').count(), 0, 'The full dashboard sections are gone');
 await account.locator('#accountSync').click();
 await account.waitForFunction(() => window.__messages.filter(message => message.type === 'cloudSnapshot').length > 1);
+await account.evaluate(() => { window.__failSignOut = true; });
+await account.locator('#accountSignOut').click();
+await account.locator('#accountError').waitFor({ state: 'visible', timeout: 2000 });
+assert.equal(await account.locator('#accountSignOut').isVisible(), true, 'Account page waits for the worker to sign out');
+await account.evaluate(() => { window.__failSignOut = false; });
 await account.locator('#accountSignOut').click();
 await account.waitForFunction(() => document.getElementById('accountSignIn').hidden === false && document.getElementById('accountSync').hidden === true);
 assert.ok((await account.evaluate(() => window.__messages)).some(message => message.type === 'cloudSignOut'), 'Sign-out clears the background sync session');

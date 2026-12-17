@@ -89,6 +89,9 @@ now += 10800001;
 assert.equal((await w.send({ type: 'featureStatus' })).strictMode, false, 'Commitment expires');
 
 accountId = 'A';
+// Frog tests use a deliberately configured local boundary.
+await w.store.update(state => { state.lists[0].sites.push('reddit.com'); });
+await w.send({ type: 'refresh' });
 await w.send({ type: 'frogConfigure', enabled: true, requiredMinutes: 1, wakeHour: 0 });
 await w.send({ type: 'frogSelect', title: 'Study chemistry' });
 focusDashboard = { sessions: [{ sessionId: 'synced-focus', source: 'DESKTOP_TIMER', date: w.store.todayKey(), durationMinutes: 30 }],

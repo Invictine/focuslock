@@ -167,21 +167,28 @@
     return out;
   }
 
+  // v1 shipped always-on example sites. The popup appended quick blocks to
+  // the social list, so remove only a recognizable, unconfigured seed prefix.
+  const legacySeeds = {
+    list_social: ['facebook.com', 'instagram.com', 'x.com', 'twitter.com', 'tiktok.com', 'reddit.com', 'linkedin.com'],
+    list_video: ['youtube.com', 'netflix.com', 'twitch.tv', 'hulu.com'],
+  };
+
   function defaultState() {
     return {
-      version: 1,
+      version: 2,
       createdAt: Date.now(),
       lists: [
         {
           id: 'list_social', name: 'Social Media', mode: 'blacklist',
           enabled: true, alwaysOn: true,
-          sites: ['facebook.com', 'instagram.com', 'x.com', 'twitter.com', 'tiktok.com', 'reddit.com', 'linkedin.com'],
+          sites: [],
           exceptions: [], lockedUntil: 0, dailyLimitMin: 0
         },
         {
           id: 'list_video', name: 'Video & Streaming', mode: 'blacklist',
           enabled: true, alwaysOn: true,
-          sites: ['youtube.com', 'netflix.com', 'twitch.tv', 'hulu.com'],
+          sites: [],
           exceptions: [],
           lockedUntil: 0, dailyLimitMin: 0
         }
@@ -249,6 +256,16 @@
       days: Array.isArray(x.days) ? x.days.filter(day => Number.isInteger(day) && day >= 0 && day <= 6) : [],
       start: typeof x.start === 'string' ? x.start : '00:00', end: typeof x.end === 'string' ? x.end : '00:00',
     })) : [];
+    if (!(s.version >= 2)) {
+      for (const list of lists) {
+        const seed = legacySeeds[list.id];
+        if (!Array.isArray(seed) || list.mode !== 'blacklist' || !list.alwaysOn ||
+            list.name !== d.lists.find(item => item.id === list.id)?.name ||
+            list.exceptions.length || list.dailyLimitMin || list.lockedUntil ||
+            schedules.some(schedule => schedule.listId === list.id)) continue;
+        if (seed.every((domain, i) => list.sites[i] === domain)) list.sites.splice(0, seed.length);
+      }
+    }
     const stats = {};
     for (const [day, values] of Object.entries(record(s.stats)).slice(-60)) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
@@ -281,7 +298,7 @@
     const security = record(s.security);
     const settings = record(s.settings);
     return {
-      ...d, ...s,
+      ...d, ...s, version: Math.max(d.version, finite(s.version)),
       lists, schedules, stats, snoozes,
       leisureStats,
       cloudPolicy: s.cloudPolicy && typeof s.cloudPolicy === 'object' && !Array.isArray(s.cloudPolicy)

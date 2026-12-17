@@ -17,6 +17,7 @@ The stable development ID is `fkkpmoiageeieaoplphafmhjkkdadcnf`. Clerk must allo
 
 ## Behavior
 
+- New installs start without website blocks. Signing out stops account website rules and channel filters and rechecks open tabs. Local blocks and active commitments still apply. Going offline while signed in keeps the last synced rules active.
 - Account-shared selected websites use earned Focus time: a positive balance permits access, and Chrome records the spend. Local Chrome lists follow their own enable state, schedules, exceptions, and daily limits; earned time never bypasses them.
 - Shared target groups combine app and website members under one daily limit. Chrome enforces the synced limit when a member website is opened; manage group membership and limits in the FocusLock desktop or Android app. Usage from other devices arrives in sync snapshots, so near-simultaneous cross-device use can exceed a cap before both clients observe it.
 - Chrome enforces synced website schedules and per-target website limits as well as its local per-list schedules and limits. Native app blocking remains the job of Android and Windows.

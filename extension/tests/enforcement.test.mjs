@@ -63,6 +63,9 @@ const engine = context.self.FocusLockEngine;
 
 assert.equal(engine.verdictFor('https://www.reddit.com/r/focus/', state, 100).blocked, true);
 assert.equal(engine.verdictFor('chrome://settings/', state, 100).blocked, false);
+assert.equal(engine.listIsActive({ ...state.lists[0], sites: [] }, state, 100).active, false,
+  'An empty blacklist must not count as an active boundary in the badge');
+assert.equal(engine.listIsActive({ ...state.lists[0], mode: 'whitelist', sites: [] }, state, 100).active, true);
 
 // Desktop policy is inactive until the one-time native setup completes.
 const desktopBase = structuredClone(state);
@@ -516,5 +519,26 @@ loadingYtTab.status = 'complete';
 await handlers.updated(53, { status: 'complete' }, loadingYtTab);
 await new Promise(resolve => setImmediate(resolve));
 assert.deepEqual(reloadedTabIds, [53], 'completed background YouTube tab recovers when content script is missing');
+
+// The session can disappear explicitly (popup) or during an auth refresh.
+for (const type of ['cloudSignOut', 'cloudAuthRefresh']) {
+  activeTabs = [{ id: 50, url: igBlockedUrl }, { id: 51, url: 'https://x.com/home' }];
+  chrome.tabs.sendMessage = async (tabId, msg) => { tabMessages.push({ tabId, msg }); };
+  await resetState({ ...fundedState, cloudSitesSyncedAt: fakeNow,
+    cloudSites: [{ domain: 'instagram.com', isBlocked: true }, { domain: 'x.com', isBlocked: true }],
+    cloudPolicy: { state: { creditBalanceSeconds: 0 }, groups: [], limits: [], schedules: [] } });
+  tabUpdates.length = tabMessages.length = 0;
+  context.self.FocusLockCloud.signOut = async () => ({ ok: true });
+  context.self.FocusLockCloud.refreshAuth = async () => ({ signedIn: false });
+  context.self.FocusLockCloud.syncUsage = async current => {
+    Object.assign(current, { cloudAccountId: '', cloudSitesLoaded: false, cloudSites: [], cloudPolicy: null, cloudSitesSyncedAt: 0 });
+    await context.self.FocusLockStore.save(current);
+    return { ok: false, signedIn: false, accountChanged: true };
+  };
+  await send({ type }, extensionSender);
+  assert.equal((await send({ type: 'verdict', url: igOriginal }, extensionSender)).blocked, false, type);
+  assert.ok(tabUpdates.some(u => u.tabId === 50 && u.url === igOriginal), type + ' restores a blocked tab');
+  assert.ok(tabMessages.some(m => m.tabId === 51), type + ' releases the restricted site');
+}
 
 console.log('extension enforcement regression tests passed');

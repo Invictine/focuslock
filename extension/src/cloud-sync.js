@@ -43,7 +43,7 @@ async function startLivePolicy(handlers, state) {
       query: makeFunctionReference('focus:getSyncPulse'),
       readIdentity: async () => {
         const clerk = await cloudClient();
-        return clerk.user && clerk.session ? { userId: clerk.user.id, session: clerk.session } : null;
+        return hasSession(clerk) ? { userId: clerk.user.id, session: clerk.session } : null;
       },
       fetchToken: async (identity, forceRefreshToken) => {
         await assertIdentity(identity.userId, identity.session);
@@ -115,11 +115,22 @@ function cloudClient() {
   return clerkPromise;
 }
 
+function hasSession(clerk) {
+  if (clerk.session && clerk.user) return true;
+  // Missing credentials during initialization or a failed refresh are not
+  // proof of sign-out. Keep the offline policy until Clerk resolves them.
+  if (clerk.loaded === false || clerk.status === 'degraded' || clerk.status === 'error'
+      || clerk.session !== null || clerk.user !== null) {
+    throw new Error('Account status is unavailable');
+  }
+  return false;
+}
+
 async function refreshAuth() {
   const clerk = await cloudClient();
   await clerk.client.reload();
   if (livePolicy) await livePolicy.ensure(livePolicyArgs);
-  const signedIn = Boolean(clerk.session && clerk.user);
+  const signedIn = hasSession(clerk);
   return {
     signedIn,
     user: signedIn ? {
@@ -442,26 +453,42 @@ async function saveMeta(patch, userId = 'anonymous') {
   return run;
 }
 
+function signedOutState(source) {
+  return scopedState({ stats: source?.stats, blockedLog: source?.blockedLog,
+    blockedTotal: source?.blockedTotal, youtubeChannels: source?.youtubeChannels });
+}
+
 async function switchAccountState(state, userId) {
-  if (!validStorageKey(userId)) throw new Error('Invalid account storage key');
+  if (userId !== '' && !validStorageKey(userId)) throw new Error('Invalid account storage key');
   const currentUserId = state.cloudAccountId || '';
-  if (currentUserId === userId) return false;
+  const orphanedPolicy = !currentUserId && (state.cloudSitesLoaded || state.cloudSites?.length || state.cloudPolicy || state.cloudPrefs);
+  if (currentUserId === userId && !orphanedPolicy) return false;
   const stored = await chrome.storage.local.get(ACCOUNT_STATE_KEY);
   const snapshots = normalizeAccountSnapshots(stored[ACCOUNT_STATE_KEY]);
-  if (currentUserId) snapshots[currentUserId] = scopedState(state);
-  const target = snapshots[userId];
-  if (target) Object.assign(state, target);
-  else Object.assign(state, { ...(currentUserId ? { stats: {}, blockedLog: [], blockedTotal: 0 } : {}),
-    youtubeChannels: [],
-    cloudSites: [], cloudSitesLoaded: false, leisureStats: {}, cloudPolicy: null, cloudPrefs: null,
-    cloudUsage: null, cloudUsageBaseline: {}, cloudLeisureBaseline: {}, cloudPolicyVersion: '',
-    cloudSitesVersion: -1, cloudPrefsVersion: -1, cloudNukeVersion: -1 });
-  state.cloudAccountId = userId;
+  const firstSignIn = state.cloudAccountId == null && userId;
+  if (currentUserId) {
+    snapshots[currentUserId] = scopedState(state);
+    if (!userId && state.permanentSites?.length) {
+      await rememberRemotePermanentOwners(state.permanentSites.map(targetKey =>
+        ({ targetKind: 'website', targetKey })), currentUserId);
+    }
+  } else if (!firstSignIn) {
+    snapshots.anonymous = signedOutState(state);
+  }
+  // Keep the existing one-time import of pre-signup usage. Later signed-out
+  // browsing belongs to its own profile, separate from every account.
+  const target = userId ? snapshots[userId] : signedOutState(snapshots.anonymous);
   await chrome.storage.local.set({ [ACCOUNT_STATE_KEY]: snapshots });
+  Object.assign(state, target || scopedState(firstSignIn
+    ? { stats: state.stats, blockedLog: state.blockedLog, blockedTotal: state.blockedTotal } : {}));
+  state.cloudAccountId = userId;
+  state.cloudSitesSyncedAt = 0;
+  state.focusActiveAccountId = '';
+  state.focusDailySummary = { date: '', accountId: '', items: [], fetchedAt: 0 };
   await self.FocusLockStore.save(state);
   // The durable version belongs to this account, while live prefs in the
   // worker may still represent the previously active account. Force one pull.
-  await saveMeta({ prefsLoaded: false, policyVersion: '' }, userId);
+  if (userId) await saveMeta({ prefsLoaded: false, policyVersion: '' }, userId);
   return true;
 }
 
@@ -606,7 +633,10 @@ async function flushRequiredMutation(userId, authToken, mutationId) {
 
 async function syncUsage(state, reason) {
   const identity = await cloudClient();
-  if (!identity.session || !identity.user) return { signedIn: false, ok: false, error: '' };
+  if (!hasSession(identity)) {
+    const accountChanged = await switchAccountState(state, '');
+    return { signedIn: false, ok: false, accountChanged, error: '' };
+  }
   const expectedUserId = identity.user.id;
   const expectedSession = identity.session;
   const priorAccountId = typeof state.cloudAccountId === 'string' ? state.cloudAccountId : '';
@@ -861,7 +891,7 @@ async function signOut() {
   const userId = clerk.user?.id;
   if (userId) await saveMeta({ prefsLoaded: false, lastNukeSyncAt: 0 }, userId);
   await livePolicy?.stop();
-  await clerk.signOut();
+  if (hasSession(clerk)) await clerk.signOut();
   return { ok: true };
 }
 

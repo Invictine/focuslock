@@ -357,11 +357,11 @@ function render() {
       <div class="brand"><span class="brand-mark">${icon('lock')}</span><div><strong>FocusLock</strong><small>Website tracking</small></div></div>
       <div class="header-actions">
         <button class="icon-button" id="sync" aria-label="Sync now" title="Sync now" ${busy || !signedIn ? 'disabled' : ''}>${icon('refresh')}</button>
-        <button class="avatar" id="account" aria-label="${signedIn ? 'Account menu' : 'Sign in'}">${authState.user?.imageUrl ? `<img src="${escapeHtml(authState.user.imageUrl)}" alt=""/>` : escapeHtml(initials.toUpperCase())}</button>
+        <button class="avatar" id="account" aria-label="${signedIn || accountError ? 'Account menu' : 'Sign in'}">${authState.user?.imageUrl ? `<img src="${escapeHtml(authState.user.imageUrl)}" alt=""/>` : escapeHtml(initials.toUpperCase())}</button>
       </div>
     </header>
 
-    ${!signedIn ? `
+    ${!signedIn && accountError ? '' : !signedIn ? `
       <section class="signin-card">
         <span class="signin-icon">${icon('globe')}</span>
         <div><h1>Keep every device together</h1><p>Sign in with your FocusLock account to sync Chrome time with Android and Windows.</p></div>
@@ -439,8 +439,10 @@ function bindEvents(signedIn) {
   document.getElementById('account-retry')?.addEventListener('click', () => openAccountPage('signin'));
   document.getElementById('signout')?.addEventListener('click', async () => {
     try {
-      await chrome.runtime.sendMessage({ type: 'cloudSignOut' });
+      const result = await chrome.runtime.sendMessage({ type: 'cloudSignOut' });
+      if (!result?.ok) throw new Error('Couldn’t confirm sign-out. Try again.');
       authState = { loaded: true, signedIn: false, user: null };
+      accountError = '';
       cloud = null;
       render();
     } catch (error) { flash(error?.message || 'Could not sign out.'); }
@@ -564,13 +566,14 @@ async function init() {
       chrome.runtime.sendMessage({ type: 'cloudAuthRefresh' }),
       new Promise((_, reject) => { authTimeout = setTimeout(() => reject(new Error('Account connection timed out')), 5000); }),
     ]);
+    if (typeof refreshed?.signedIn !== 'boolean' || refreshed.ok === false) throw new Error('Account check failed');
     authState = {
       loaded: true,
       signedIn: Boolean(refreshed?.signedIn),
       user: refreshed?.user || null,
     };
   } catch {
-    accountError = 'Account connection is unavailable. Local tracking and boundaries are still ready.';
+    accountError = 'Couldn’t verify your account. Saved rules may still apply.';
     authState = { loaded: true, signedIn: false, user: null };
   } finally { clearTimeout(authTimeout); }
   renderedAccountId = authState.user?.id || null;

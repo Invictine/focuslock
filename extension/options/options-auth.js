@@ -255,10 +255,23 @@ if (elements.emailSignIn) elements.emailSignIn.addEventListener('click', openBro
 if (elements.signInPitch) elements.signInPitch.addEventListener('click', openBrowserSignIn);
 elements.sync.addEventListener('click', () => refreshCloud(true));
 elements.signOut.addEventListener('click', async () => {
-  await clerk.signOut();
-  await chrome.runtime.sendMessage({ type: 'cloudSignOut' }).catch(() => {});
-  cloud = null;
-  render();
+  elements.signOut.disabled = true;
+  elements.error.hidden = true;
+  try {
+    // The worker owns enforcement. Refresh this page's Clerk client only
+    // after the worker has ended the session and detached its rules.
+    const result = await chrome.runtime.sendMessage({ type: 'cloudSignOut' });
+    if (!result?.ok) throw new Error('Sign-out failed');
+    cloud = null;
+    await clerk.client.reload();
+    if (clerk.session) throw new Error('Session still active');
+    render();
+  } catch {
+    elements.error.textContent = 'Couldn’t confirm sign-out. Try again.';
+    elements.error.hidden = false;
+  } finally {
+    elements.signOut.disabled = false;
+  }
 });
 
 async function init() {

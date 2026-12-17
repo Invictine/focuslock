@@ -32,6 +32,12 @@ try {
     ['/dist/options-auth.js'], 'Account page loads only the authentication and sync controller');
   await account.screenshot({ path: path.join(out, 'extension-account.png'), fullPage: true });
   checks.push('Packaged extension opens the compact persistent account page without dashboard assets');
+  for (const url of ['https://www.youtube.com/', 'https://x.com/home', 'https://reddit.com/']) {
+    const verdict = await account.evaluate(url => chrome.runtime.sendMessage({ type: 'verdict', url }), url);
+    assert.equal(verdict.blocked, false, 'No default block for ' + url);
+    assert.equal(verdict.restrictedSite, '');
+  }
+  checks.push('Signed-out install leaves YouTube, X, and Reddit unrestricted');
 
   await worker.evaluate(async () => {
     const state = await ensureState();
@@ -631,6 +637,34 @@ try {
   await xPage.waitForFunction(() => document.querySelectorAll('#xw-reply-row, #xw-aside').length === 0);
   assert.equal(await xPage.locator('#xw-focal').isVisible(), true, 'x-web focal status post stays visible without replies');
 
+  // Simulate live account updates through the packaged worker. The test
+  // profile has no Clerk session, so it can then exercise real sign-out.
+  const setBoundaries = isBlocked => worker.evaluate(async enabled => {
+    const result = await syncCloud('live', { ok: true, signedIn: true, userId: 'smoke-account',
+      isCurrent: async () => true,
+      sites: ['x.com', '127.0.0.1'].map(domain => ({ domain, isBlocked: enabled })) });
+    if (!result.ok) throw new Error('Live boundary fixture did not apply');
+  }, isBlocked);
+  await setBoundaries(true);
+  await website.waitForURL(`chrome-extension://${id}/blocked/blocked.html**`, { waitUntil: 'commit' });
+  await setBoundaries(false);
+  await website.waitForURL(site);
+  await xPage.locator('#xw-reply-row').waitFor();
+  assert.equal(await xPage.locator('html').getAttribute('data-focuslock-restricted'), null);
+  await setBoundaries(true);
+  await website.waitForURL(`chrome-extension://${id}/blocked/blocked.html**`, { waitUntil: 'commit' });
+  await xPage.waitForFunction(() => document.documentElement.getAttribute('data-focuslock-restricted') === 'x'
+    && !document.querySelector('#xw-reply-row'));
+  checks.push('Turning boundaries off restores the original page and X replies, and turning them on reapplies both restrictions');
+  const signedOut = await account.evaluate(() => chrome.runtime.sendMessage({ type: 'cloudSignOut' }));
+  assert.equal(signedOut.ok, true);
+  await website.waitForURL(site);
+  await website.locator('h1').waitFor();
+  await xPage.locator('#xw-reply-row').waitFor();
+  assert.equal(await xPage.locator('html').getAttribute('data-focuslock-restricted'), null);
+  assert.equal(await worker.evaluate(async () => (await FocusLockStore.load()).cloudAccountId), '');
+  assert.equal((await account.evaluate(() => chrome.runtime.sendMessage({ type: 'verdict', url: 'https://www.youtube.com/' }))).mode, 'permanent');
+  checks.push('Sign-out restores blocked tabs and X replies while retaining Permalock');
   await ytPage.close();
   await xPage.close();
   await context.unroute('https://www.youtube.com/**');

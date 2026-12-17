@@ -4,7 +4,9 @@ export function createLivePolicyController({
   url, createClient, query, readIdentity, fetchToken, onPolicy, onError, onIdentityChange,
 }) {
   let generation = 0;
-  let identity = null;
+  // Undefined means not checked yet. A first confirmed null must also
+  // reconcile account rules persisted by an earlier worker.
+  let identity;
   let client = null;
   let queryUnsubscribe = null;
   let connectionUnsubscribe = null;
@@ -64,7 +66,7 @@ export function createLivePolicyController({
     try { next = await readIdentity(); } catch (e) { report(e); return; }
     if (observedGeneration !== generation) return;
 
-    if (!sameIdentity(identity, next)) {
+    if (identity === undefined || !sameIdentity(identity, next)) {
       generation += 1;
       const mine = generation;
       closeClient();

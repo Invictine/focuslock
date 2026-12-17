@@ -619,6 +619,7 @@ function listIsLocked(list, t) {
 function listIsActive(list, state, t) {
   t = t || nowMs();
   if (!list.enabled) return { active: false, reason: 'disabled' };
+  if (list.mode === 'blacklist' && !list.sites?.length) return { active: false, reason: 'empty' };
   if (listIsLocked(list, t)) return { active: true, reason: 'frozen-lock' };
   const attached = state.schedules.filter(s => s.listId === list.id);
   if (attached.length === 0) {
@@ -693,8 +694,7 @@ function verdictFor(urlStr, state, t, precomputedSharedSite) {
   }
 
   for (const list of state.lists) {
-    // The two seed lists are onboarding defaults. Once account boundaries have
-    // loaded, the shared website list owns those choices, including unblocks.
+    // Once account boundaries load, they supersede signed-out quick blocks.
     if (state.cloudSitesLoaded && (list.id === 'list_social' || list.id === 'list_video')) continue;
     const st = listIsActive(list, state, t);
     if (!st.active) continue;
@@ -910,6 +910,13 @@ async function syncCloud(reason, liveResult) {
     // Account preparation may replace account-owned data and persist it. Holds
     // must exist before that operation, including if the network then fails.
     const result = liveResult || await self.FocusLockCloud.syncUsage(state, reason || 'background');
+    if (result.accountChanged && !result.signedIn) {
+      // syncUsage already saved the detached profile. Release existing block
+      // pages and content guards even though there was no signed-in sync.
+      mem.state = state;
+      lastCloudRefreshAttemptAt = nowMs();
+      await recheckWebsites();
+    }
     if (result.ok) {
       if (Array.isArray(result.permanentBlocks)) {
         state.permanentSites = self.FocusLockStore.normalizePermanentSites([
@@ -992,7 +999,7 @@ async function syncCloud(reason, liveResult) {
       // A boundary can be added or lifted from Android or Windows while the
       // matching page or blocked screen is already open. Re-check all tabs
       // (including blocked.html) as soon as that account state arrives.
-      if (previousSites !== JSON.stringify(state.cloudSites) || previousNuke !== JSON.stringify(state.cloudNuke || null)
+      if (result.accountChanged || previousSites !== JSON.stringify(state.cloudSites) || previousNuke !== JSON.stringify(state.cloudNuke || null)
           || previousPermanentSites !== JSON.stringify(state.permanentSites || [])
           || previousPolicy !== JSON.stringify(state.cloudPolicy || null)
           || previousPrefs !== JSON.stringify(state.cloudPrefs || null)
@@ -1067,7 +1074,7 @@ async function enforceTab(tabId, url, recoverIfUnmounted = false) {
   if (!url) return;
   let state = await ensureState();
   let v = verdictFor(url, state, nowMs());
-  if (v.blocked || state.cloudSitesLoaded) {
+  if (v.blocked || state.cloudSitesLoaded || syncInFlight) {
     // Never make an already-known block or loaded policy cache wait on Clerk/Convex.
     void refreshCloudBeforeVerdict().catch(() => {});
   } else {
@@ -1364,19 +1371,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const key = Store.todayKey();
       sendResponse({ day: state.stats[key] || {}, blockedTotal: state.blockedTotal || 0, log: state.blockedLog.slice(0, 50) });
     } else if (msg.type === 'cloudAuthRefresh') {
-      sendResponse(await self.FocusLockCloud.refreshAuth());
+      const auth = await self.FocusLockCloud.refreshAuth();
+      if (auth.signedIn === false && (state.cloudAccountId || state.cloudSitesLoaded || state.cloudSites?.length || state.cloudPolicy)) {
+        const sync = await syncCloud('account-change');
+        if (sync.error || sync.signedIn) throw new Error('Account status is unavailable');
+      }
+      sendResponse(auth);
     } else if (msg.type === 'cloudSnapshot') {
       await flushActiveSlice(nowMs(), true);
       if (msg.sync) await syncCloud('manual');
       sendResponse(await self.FocusLockCloud.getSnapshot(await ensureState(), false));
     } else if (msg.type === 'cloudSignOut') {
+      await flushActiveSlice(nowMs(), true);
       const result = await self.FocusLockCloud.signOut();
-      // Preserve cached rules and active strict commitments offline and across sign-out.
-      state.focusActiveAccountId = '';
-      state.focusDailySummary = { date: '', accountId: '', items: [], fetchedAt: nowMs() };
-      await Store.save(state); mem.state = state;
-      await recheckWebsites();
-      sendResponse(result);
+      const sync = await syncCloud('account-change');
+      sendResponse(sync.error || sync.signedIn ? { ok: false } : result);
     } else if (msg.type === 'youtubeChannelsChanged') {
       // Popup edits are persisted directly through the store; reload the
       // worker copy and push the new filter to every open YouTube tab.
