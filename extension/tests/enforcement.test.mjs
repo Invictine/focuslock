@@ -418,6 +418,24 @@ const cachedWatchReview = await send({
 assert.equal(cachedWatchReview.decisions.WUvTyaaNkzM, true);
 assert.equal(reviewCalls, 1);
 
+// Local Chrome lists never trigger the restricted homepage experience unless
+// the site block is turned on for the signed-in FocusLock account.
+tabUpdates.length = 0;
+await resetState({
+  ...fundedState,
+  lists: [{ id: 'list_local_video', name: 'Local Video', mode: 'blacklist', enabled: true,
+    alwaysOn: true, sites: ['youtube.com', 'x.com'], exceptions: [], lockedUntil: 0, dailyLimitMin: 0 }],
+  cloudSites: [{ domain: 'youtube.com', isBlocked: false }, { domain: 'x.com', isBlocked: false }],
+  cloudPolicy: { state: { creditBalanceSeconds: 600, lastResetDate: '2026-09-27' }, groups: [], limits: [], schedules: [] },
+});
+await handlers.beforeNavigate({ tabId: 44, frameId: 0, url: 'https://www.youtube.com/' });
+assert.equal(tabUpdates.length, 1, 'Locally blocked YouTube still enforces its local list');
+assert.match(tabUpdates[0].url, /blocked\/blocked\.html/);
+const localYoutubeVerdict = await send({ type: 'verdict', url: 'https://www.youtube.com/' },
+  { id: 'focuslock-test', tab: { id: 44 }, url: 'https://www.youtube.com/' });
+assert.equal(localYoutubeVerdict.blocked, true);
+assert.equal(localYoutubeVerdict.restrictedSite || '', '');
+
 // Permalock still hard-redirects YouTube to blocked.html even when previously eligible.
 tabUpdates.length = 0;
 await resetState({ ...savedState, permanentSites: ['youtube.com'] });

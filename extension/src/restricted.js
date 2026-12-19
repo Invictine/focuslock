@@ -388,18 +388,34 @@
     return { sites: [...new Set(value.sites)], revision: value.revision };
   }
 
+  function accountBlocksSite(url, state) {
+    if (!state || typeof state.cloudAccountId !== 'string' || !state.cloudAccountId) return false;
+    const host = hostFor(url);
+    if (!host) return false;
+    const matcher = root.FocusLockMatcher;
+    return (Array.isArray(state.cloudSites) ? state.cloudSites : []).some(site => {
+      if (!site || site.isBlocked !== true || typeof site.domain !== 'string') return false;
+      const domain = site.domain.trim().toLowerCase().replace(/^www\./, '').replace(/\.$/, '');
+      if (!domain) return false;
+      if (matcher?.matchesAny) return matcher.matchesAny(url, [domain]);
+      return host === domain || host.endsWith('.' + domain);
+    });
+  }
+
   function eligibleBlock(url, verdict, state) {
     const site = siteForUrl(url);
     if (!site || !state || (state.permanentSites || []).some(pattern =>
       root.FocusLockMatcher?.matchesAny(url, [pattern]))) return false;
     if (!verdict?.blocked || !['blacklist', 'daily-limit', 'earned-time'].includes(verdict.mode)) return false;
+    // Only sites whose block is enabled on the FocusLock account qualify. Local
+    // Chrome lists and signed-out blocks keep their normal full-block behavior.
+    if (!accountBlocksSite(url, state)) return false;
     // Shared/account and immutable boundary blocks never gain a media exception.
     const ordinarySharedSite = verdict.listId === '__shared' &&
       ((verdict.reason === 'account' && verdict.mode === 'blacklist') ||
        (verdict.reason === 'manual' && verdict.mode === 'earned-time'));
-    const localList = Array.isArray(state.lists) && state.lists.some(list => list?.id === verdict.listId);
-    const protectedLocalMode = verdict.reason === 'frozen-lock' || String(verdict.reason || '').startsWith('schedule:');
-    if ((!ordinarySharedSite && !localList) || verdict.reason === 'permanent' || protectedLocalMode) return false;
+    const protectedMode = verdict.reason === 'frozen-lock' || String(verdict.reason || '').startsWith('schedule:');
+    if (!ordinarySharedSite || verdict.reason === 'permanent' || protectedMode) return false;
     return site;
   }
 

@@ -7,7 +7,15 @@ const context = { self: {}, URL, Set, Object, Array, String, Number };
 vm.runInNewContext(fs.readFileSync(new URL('../src/matcher.js', import.meta.url), 'utf8'), context);
 vm.runInNewContext(fs.readFileSync(new URL('../src/restricted.js', import.meta.url), 'utf8'), context);
 const restricted = context.self.FocusLockRestricted;
-const state = { permanentSites: [], lists: [{ id: 'list_video' }] };
+const state = {
+  cloudAccountId: 'account-1',
+  cloudSites: [
+    { domain: 'youtube.com', isBlocked: true },
+    { domain: 'x.com', isBlocked: true },
+  ],
+  permanentSites: [],
+  lists: [{ id: 'list_video', sites: ['youtube.com', 'x.com'] }],
+};
 
 test('maps only supported social and video site domains', () => {
   assert.equal(restricted.siteForUrl('https://www.youtube.com/watch?v=abc'), 'youtube');
@@ -68,15 +76,26 @@ test('sanitizes bounded review candidates for AI topic checks', () => {
   assert.equal(cleaned[3].id, '12345678903');
 });
 
-test('only local blacklist/daily-limit and ordinary shared-site blocks can qualify', () => {
-  assert.equal(restricted.eligibleBlock('https://youtube.com/',
-    { blocked: true, mode: 'blacklist', listId: 'list_video' }, state), 'youtube');
-  assert.equal(restricted.eligibleBlock('https://x.com/',
-    { blocked: true, mode: 'daily-limit', listId: 'list_video' }, state), 'x');
+test('only ordinary account-enabled shared-site blocks can qualify', () => {
   assert.equal(restricted.eligibleBlock('https://x.com/',
     { blocked: true, mode: 'blacklist', listId: '__shared', reason: 'account' }, state), 'x');
   assert.equal(restricted.eligibleBlock('https://youtube.com/',
     { blocked: true, mode: 'earned-time', listId: '__shared', reason: 'manual' }, state), 'youtube');
+  // Local Chrome lists are not account blocks and must not trigger restricted mode.
+  assert.equal(restricted.eligibleBlock('https://youtube.com/',
+    { blocked: true, mode: 'blacklist', listId: 'list_video' }, state), false);
+  assert.equal(restricted.eligibleBlock('https://x.com/',
+    { blocked: true, mode: 'daily-limit', listId: 'list_video' }, state), false);
+  // Account must actually have the site block turned on and be signed in.
+  assert.equal(restricted.eligibleBlock('https://x.com/',
+    { blocked: true, mode: 'blacklist', listId: '__shared', reason: 'account' },
+    { ...state, cloudSites: [{ domain: 'x.com', isBlocked: false }, { domain: 'youtube.com', isBlocked: true }] }), false);
+  assert.equal(restricted.eligibleBlock('https://youtube.com/',
+    { blocked: true, mode: 'earned-time', listId: '__shared', reason: 'manual' },
+    { ...state, cloudSites: [{ domain: 'youtube.com', isBlocked: false }] }), false);
+  assert.equal(restricted.eligibleBlock('https://youtube.com/',
+    { blocked: true, mode: 'earned-time', listId: '__shared', reason: 'manual' },
+    { ...state, cloudAccountId: '' }), false);
   for (const verdict of [
     { blocked: true, mode: 'permanent', listId: '__permanent', reason: 'permanent' },
     { blocked: true, mode: 'frog', listId: '__frog' },
@@ -91,7 +110,7 @@ test('only local blacklist/daily-limit and ordinary shared-site blocks can quali
     { blocked: false }
   ]) assert.equal(restricted.eligibleBlock('https://youtube.com/', verdict, state), false);
   assert.equal(restricted.eligibleBlock('https://youtube.com/',
-    { blocked: true, mode: 'blacklist', listId: 'list_video' },
+    { blocked: true, mode: 'blacklist', listId: '__shared', reason: 'account' },
     { ...state, permanentSites: ['youtube.com'] }), false);
 });
 
