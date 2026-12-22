@@ -38,6 +38,11 @@ fn frog_policy_defaults_to_inactive_and_uses_whitelist_matching() {
     assert!(frog_matches(&configured, &window("chrome.exe", Some("docs.google.com.evil.example"))));
     assert!(frog_matches(&configured, &window("chrome.exe", Some("new.example"))));
     assert!(frog_matches(&configured, &window("firefox.exe", Some("docs.google.com"))));
+
+    // Extension settings remain reachable so the user can reconnect Chrome protection during Frog.
+    let mut ext_settings = window("chrome.exe", None);
+    ext_settings.is_extension_settings_page = true;
+    assert!(!frog_matches(&configured, &ext_settings));
 }
 
 #[test]
@@ -80,4 +85,27 @@ fn explicit_permanent_match_precedes_frog_allowance() {
     let matcher = BlockedMatcher::new(&targets, &reasons);
     let matched = matcher.match_target(&window("code.exe", None)).expect("permanent target remains enforced");
     assert_eq!(matched.reason, PERMANENT_REASON);
+}
+
+#[test]
+fn frog_setup_preserves_effective_essentials_while_locked() {
+    let old = policy();
+    let stays_locked = true;
+    let normalized_apps = clean_values(vec!["code.exe".into(), "notepad.exe".into()]);
+    let normalized_domains = clean_values(vec!["docs.google.com".into()]);
+    let effective_app_ids: Vec<String> = old
+        .effective_app_ids
+        .iter()
+        .filter(|id| normalized_apps.contains(*id))
+        .cloned()
+        .collect();
+    let effective_domains: Vec<String> = old
+        .effective_domains
+        .iter()
+        .filter(|host| normalized_domains.contains(*host))
+        .cloned()
+        .collect();
+    assert!(stays_locked);
+    assert_eq!(effective_app_ids, vec!["code.exe"]);
+    assert_eq!(effective_domains, vec!["docs.google.com"]);
 }

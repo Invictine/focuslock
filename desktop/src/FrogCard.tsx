@@ -56,17 +56,21 @@ export default function FrogCard({
 
   const frog = state.frog;
   const trackedMinutes = Math.floor(state.trackedSeconds / 60);
+  const progressPercent = state.requiredSeconds > 0
+    ? Math.min(100, Math.round((state.trackedSeconds / state.requiredSeconds) * 100))
+    : 0;
+  const essentialsCount = `${state.essentialAppIds.length} app${state.essentialAppIds.length === 1 ? "" : "s"} · ${state.essentialDomains.length} site${state.essentialDomains.length === 1 ? "" : "s"}`;
   const wake = wakeLabel(state.wakeHour);
 
   const subtitle =
     state.phase === "not_armed"
-      ? `Arms at ${wake}`
+      ? `Arms at ${wake} · ${essentialsCount}`
       : state.phase === "grace"
-        ? `Grace · ${formatFrogClock(state.graceRemainingSeconds)}`
+        ? `Grace · ${formatFrogClock(state.graceRemainingSeconds)} · ${essentialsCount}`
       : state.phase === "pick_frog"
-        ? "Choose today's task"
+        ? `Choose today's task · ${essentialsCount}`
         : state.phase === "complete"
-          ? "Complete for today"
+          ? `Complete for today · ${trackedMinutes}m focused`
           : "In progress";
 
   return (
@@ -80,9 +84,21 @@ export default function FrogCard({
         </div>
         {frog && <p className="frog-task">{frog.title}{frog.projectName ? ` · ${frog.projectName}` : ""}</p>}
         {state.phase === "working" && (
-          <p className="frog-task-meta">
-            {trackedMinutes}m tracked{state.tickedOff ? " · ticked off" : ""}
-          </p>
+          <div className="frog-progress-wrap">
+            <div
+              className="frog-progress"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={progressPercent}
+              aria-label={`Frog progress ${trackedMinutes} of ${state.requiredMinutes} minutes`}
+            >
+              <span style={{ width: `${progressPercent}%` }} />
+            </div>
+            <p className="frog-task-meta">
+              {trackedMinutes}m / {state.requiredMinutes}m tracked{state.tickedOff ? " · ticked off" : ""}
+            </p>
+          </div>
         )}
         {state.phase !== "complete" && <div className="frog-actions">
           <button
@@ -100,10 +116,13 @@ export default function FrogCard({
               : state.phase === "pick_frog" || !frog ? "Pick task" : "Choose another task"}
           </button>
         </div>}
-        {(state.phase === "pick_frog" || state.phase === "working") && <div className="frog-actions frog-host-actions">
-          {desktopLauncherAvailable && <button type="button" className="frog-secondary-button" onClick={() => setPickerOpen(true)}>
-            {state.phase === "pick_frog" ? "Choose task here" : "Choose another task"}
+        {(state.phase === "not_armed" || state.phase === "grace" || state.phase === "pick_frog" || state.phase === "working") && <div className="frog-actions frog-host-actions">
+          {(state.phase === "grace" || (desktopLauncherAvailable && (state.phase === "pick_frog" || state.phase === "working"))) && <button type="button" className="frog-secondary-button" onClick={() => setPickerOpen(true)}>
+            {state.phase === "grace" ? (frog ? "Change prepared task" : "Prepare task") : state.phase === "pick_frog" ? "Choose task here" : "Choose another task"}
           </button>}
+          <button type="button" className="frog-secondary-button" onClick={() => window.dispatchEvent(new Event("focuslock:frog-setup"))}>
+            Essentials
+          </button>
           {state.phase === "working" && !state.tickedOff && <button
             type="button"
             className="frog-secondary-button"
@@ -112,7 +131,17 @@ export default function FrogCard({
           >
             Task complete
           </button>}
-          {state.phase === "working" && state.tickedOff && <span className="frog-completion-status" role="status">Task marked complete</span>}
+          {state.phase === "working" && state.tickedOff && <>
+            <span className="frog-completion-status" role="status">Task marked complete</span>
+            <button
+              type="button"
+              className="frog-secondary-button"
+              onClick={() => actions.tickOffFrog(false)}
+              aria-label={`Undo completion for ${frog?.title || "task"}`}
+            >
+              Undo
+            </button>
+          </>}
         </div>}
         {desktopLauncherAvailable && voidUi.error && (
           <p className="frog-launcher-error" role="alert">{voidUi.error}</p>

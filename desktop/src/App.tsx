@@ -6766,7 +6766,7 @@ function SettingsPage({
           <span><strong>Windows setup</strong><small>{setupDisabled ? "Available after your current lock ends" : "Replay the introduction and plan a session"}</small></span><span className="settings-destination-arrow" aria-hidden="true">›</span>
         </button>
         <SettingsDestination section="connections" buttonRef={(node) => { destinationRefs.current.connections = node; }} title="Connections" detail={ticktick?.connection ? `TickTick connected (${ticktick.connection.userName || "Synced"}) and background auto-sync` : "Background auto-sync and TickTick"} onClick={() => navigateSettings("connections")} />
-        <SettingsDestination section="routine" buttonRef={(node) => { destinationRefs.current.routine = node; }} title="Daily priority routine" detail={!DESKTOP_FROG_ENABLED ? "Eat the Frog is temporarily disabled on desktop" : frog?.state?.enabled ? `Eat the Frog on · ${clampFrogMinutes(frog.state.requiredMinutes)}m daily target` : frog?.state?.emergencyDisabled ? "Emergency exit used · disabled on this PC" : "Eat the Frog settings"} onClick={() => navigateSettings("routine")} />
+        <SettingsDestination section="routine" buttonRef={(node) => { destinationRefs.current.routine = node; }} title="Daily priority routine" detail={!DESKTOP_FROG_ENABLED ? "Eat the Frog is temporarily disabled on desktop" : frog?.state?.enabled ? `Eat the Frog on · ${clampFrogMinutes(frog.state.requiredMinutes)}m target · ${frog.state.essentialAppIds.length} app${frog.state.essentialAppIds.length === 1 ? "" : "s"}, ${frog.state.essentialDomains.length} site${frog.state.essentialDomains.length === 1 ? "" : "s"}` : frog?.state?.emergencyDisabled ? "Emergency exit used · disabled on this PC" : "Eat the Frog settings"} onClick={() => navigateSettings("routine")} />
         <SettingsDestination section="protection" buttonRef={(node) => { destinationRefs.current.protection = node; }} title="Permissions & protection" detail="Windows tracking, boundaries lock, and system status" onClick={() => navigateSettings("protection")} />
         <SettingsDestination section="preferences" buttonRef={(node) => { destinationRefs.current.preferences = node; }} title="Preferences" detail="Work-to-leisure ratio and task bonus" onClick={() => navigateSettings("preferences")} />
       </nav> : <>
@@ -6808,7 +6808,7 @@ function SettingsPage({
           icon="shield"
           title="Browser extension protection"
           detail={auth.user
-            ? "Optional website-rule protection. When enabled, FocusLock checks the extension connection and closes the affected browser window after a 60-second grace period if it stays unavailable. Allow access to all websites; incognito access is optional."
+            ? "Optional website-rule protection. When enabled, FocusLock checks the extension connection, blocks browsing immediately on a disconnect, and closes the affected browser window after 15 seconds (60 seconds for a newly opened unprotected window). Allow access to all websites; incognito access is optional."
             : status?.browserProtectionEnabled
               ? "Protection is paused until you sign in. You can turn it off here."
               : "Sign in to enable optional browser extension protection."}
@@ -6843,6 +6843,20 @@ function SettingsPage({
             </button>
           </div>
         </SettingRow>
+        {status?.browserProtectionEnabled && status.browserProtection && !status.browserProtection.healthy && status.browserProtection.reason !== "browser_unsupported" && (
+          <div className="setting-inline">
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => {
+                void invoke("open_browser_extension_settings", { appId: status.browserProtection?.appId })
+                  .catch((error) => setTrackerNotice(`Could not open extension settings: ${String(error)}`));
+              }}
+            >
+              Open extension settings
+            </button>
+          </div>
+        )}
         {status?.browserProtectionEnabled && auth.user && status.browserProtectionScanState === "scan_error" && (
           <p className="boundary-notice" role="alert">
             Browser check unavailable: {status.browserProtectionError || "Could not inspect browser windows."}
@@ -6945,7 +6959,7 @@ function SettingsPage({
         />
         <ProtectionCheck
           title="Boundary enforcement"
-          detail="Windows minimises apps and domains on your blocked list."
+          detail="Windows blocks apps on your list; the browser extension enforces websites."
           ok={enforcementActive}
           value={enforcementActive ? "Active" : "No targets"}
         />
@@ -7049,7 +7063,11 @@ function SettingsPage({
             aria-label="Toggle Eat the Frog"
             disabled={(strictActive && frog?.state?.enabled) || !nativeFrog?.ready} onClick={() => {
               if (!frog?.state?.enabled) window.dispatchEvent(new Event("focuslock:frog-setup"));
-              else void configureDesktopFrog(false, frog.state.essentialAppIds, frog.state.essentialDomains).catch((reason) => window.alert(String(reason)));
+              else {
+                setRoutineError(null);
+                void configureDesktopFrog(false, frog.state.essentialAppIds, frog.state.essentialDomains)
+                  .catch((reason) => setRoutineError(reason instanceof Error ? reason.message : String(reason)));
+              }
             }}
           >
             <span />
@@ -7074,6 +7092,7 @@ function SettingsPage({
                 min={FROG_UI_MIN_REQUIRED_MINUTES}
                 max={FROG_UI_MAX_REQUIRED_MINUTES}
                 step={5}
+                disabled={strictActive || isStrictSettingsLocked()}
                 value={clampFrogMinutes(frog?.state?.requiredMinutes)}
                 onChange={(e) => {
                   const next = Number(e.target.value);
@@ -7124,7 +7143,6 @@ function SettingsPage({
             </div>
             <span className="setting-value">{frogWakeLabel(frog?.state?.wakeHour)}</span>
           </div>
-          {routineError && <p className="inline-error" role="alert">{routineError}</p>}
           <p className="frog-settings-note">
             After your first interaction at or after {frogWakeLabel(frog?.state?.wakeHour)},
             you get five minutes before boundary apps and websites lock. The lock then remains
@@ -7132,6 +7150,7 @@ function SettingsPage({
             {" "}minutes of focus are tracked. Progress resets at the next {frogWakeLabel(frog?.state?.wakeHour)}.
           </p>
         </>}
+        {routineError && <p className="inline-error" role="alert">{routineError}</p>}
       </section>)}
       {section === "connections" && <section className="settings-group">
         <h2>Connections</h2>

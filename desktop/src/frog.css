@@ -3,8 +3,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  padding: 10px 14px;
+  gap: 10px 12px;
+  padding: 12px 14px;
   border: 1px solid var(--fl-border-subtle, #23232a);
   border-radius: var(--fl-r-panel, 10px);
   background: var(--fl-surface-container-low, #131317);
@@ -12,7 +12,7 @@
 
 .frog-card-head {
   min-width: 140px;
-  flex: 1 1 260px;
+  flex: 1 1 220px;
 }
 
 .frog-card-title h2 {
@@ -33,17 +33,42 @@
 }
 
 .frog-task {
+  flex: 1 0 100%;
   min-width: 0;
-  flex: 1;
   overflow: hidden;
   color: var(--fl-on-surface, #fafafa);
-  font-size: 12px;
+  font-size: 12.5px;
+  font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .frog-task-meta {
   white-space: nowrap;
+}
+
+.frog-progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 0 100%;
+  min-width: 0;
+}
+
+.frog-progress {
+  flex: 1;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--fl-border-subtle, #23232a);
+}
+
+.frog-progress span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--fl-accent, #818cf8);
+  transition: width 200ms ease;
 }
 
 .frog-actions {
@@ -239,12 +264,45 @@
 
 .frog-setup-chips label,
 .frog-setup-chip {
-  padding: 5px 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
   border: 1px solid var(--fl-border-subtle, #23232a);
   border-radius: var(--fl-r-control, 7px);
   background: var(--fl-background, #09090b);
   color: var(--fl-on-surface, #fafafa);
   font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.frog-setup-chips label:hover,
+.frog-setup-chip:hover {
+  border-color: var(--fl-border-strong, #32323d);
+  background: #18181f;
+}
+
+.frog-setup-chips label.selected {
+  border-color: var(--fl-accent, #818cf8);
+  background: rgba(129, 140, 248, 0.14);
+}
+
+.frog-setup-filter {
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 1px solid var(--fl-border-subtle, #23232a);
+  border-radius: var(--fl-r-control, 7px);
+  color: var(--fl-on-surface, #fafafa);
+  background: var(--fl-background, #09090b);
+  font: inherit;
+  font-size: 12px;
+}
+
+.frog-setup-empty {
+  color: var(--fl-on-surface-variant, #a1a1aa);
   font-size: 12px;
 }
 
@@ -255,12 +313,31 @@
   align-items: center;
 }
 
+.frog-setup-add .secondary-button:not(:disabled) {
+  color: var(--fl-on-surface, #fafafa);
+  border-color: var(--fl-border-strong, #32323d);
+}
+
 .frog-setup-add input {
   flex: 1;
 }
 
+.frog-setup-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.frog-setup-summary {
+  color: var(--fl-on-surface-variant, #a1a1aa);
+  font-size: 12px;
+}
+
 .frog-setup-actions {
   justify-content: flex-end;
+  margin-left: auto;
 }
 
 @media (max-width: 680px) {

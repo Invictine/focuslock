@@ -310,7 +310,12 @@ pub struct BlockedMatcher {
 }
 
 fn frog_matches(policy: &FrogPolicy, captured: &CapturedWindow) -> bool {
-    if !policy.active() || is_protected_app_id(&captured.app_id) { return false; }
+    if !policy.active()
+        || is_protected_app_id(&captured.app_id)
+        || captured.is_extension_settings_page
+    {
+        return false;
+    }
     if crate::browser_guard::is_browser(&captured.app_id) {
         if !captured.app_id.eq_ignore_ascii_case("chrome.exe") { return true; }
         let Some(domain) = captured.browser_domain.as_deref() else { return true; };
@@ -1031,13 +1036,46 @@ pub fn configure_frog_policy(app: AppHandle, config: FrogPolicyConfig, state: St
     if config.app_ids.iter().any(|id| !id.to_ascii_lowercase().ends_with(".exe") || id.contains(['\\', '/', '*', '?', '\0']) || id.len() > 260) {
         return Err("Essential apps must be executable names such as study.exe.".into());
     }
-    if config.domains.iter().any(|host| host.len() > 253 || !host.contains('.') || host.split('.').any(|label| label.is_empty() || label.starts_with('-') || label.ends_with('-') || !label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'))) {
+    if config.domains.iter().any(|raw| {
+        let host = normalize_key(raw);
+        host.len() > 253 || !host.contains('.') || host.split('.').any(|label| label.is_empty() || label.starts_with('-') || label.ends_with('-') || !label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'))
+    }) {
         return Err("Enter valid essential website domains.".into());
     }
     let old = store.frog_policy.clone();
-    let next = FrogPolicy { setup_complete: true, enabled: config.enabled, emergency_disabled: false,
-        locked: config.enabled && old.active(), app_ids: config.app_ids, domains: config.domains,
-        hotkey_available: old.hotkey_available, ..FrogPolicy::default() }.normalized();
+    let stays_locked = config.enabled && old.active();
+    let normalized_apps = clean_values(config.app_ids);
+    let normalized_domains = clean_values(config.domains);
+    let effective_app_ids = if stays_locked {
+        if old.effective_app_ids.is_empty() {
+            normalized_apps.clone()
+        } else {
+            old.effective_app_ids.iter().filter(|id| normalized_apps.contains(*id)).cloned().collect()
+        }
+    } else {
+        Vec::new()
+    };
+    let effective_domains = if stays_locked {
+        if old.effective_domains.is_empty() {
+            normalized_domains.clone()
+        } else {
+            old.effective_domains.iter().filter(|host| normalized_domains.contains(*host)).cloned().collect()
+        }
+    } else {
+        Vec::new()
+    };
+    let next = FrogPolicy {
+        setup_complete: true,
+        enabled: config.enabled,
+        emergency_disabled: false,
+        locked: stays_locked,
+        app_ids: normalized_apps,
+        domains: normalized_domains,
+        effective_app_ids,
+        effective_domains,
+        hotkey_available: old.hotkey_available,
+        ..FrogPolicy::default()
+    }.normalized();
     if config.enabled && next.app_ids.is_empty() && next.domains.is_empty() { return Err("Choose at least one essential app or website.".into()); }
     if next.app_ids.iter().any(|id| store.permanent_targets.contains(id) || store.blocked_targets.app_ids.contains(id)) {
         return Err("Essential apps cannot include boundaries or permanent blocks.".into());

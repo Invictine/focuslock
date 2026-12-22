@@ -359,6 +359,13 @@ export default function BlockerPage() {
             {unsupported ? "Use a supported browser" : "Reconnect FocusLock"}
           </h1>
           <p className="blocker-copy">{copy}</p>
+          {!unsupported && (
+            <p className="blocker-progress-copy">
+              {reason === "window_unattested"
+                ? "Opens directly to FocusLock’s extension card. Turn on Allow in Incognito if needed."
+                : "Opens directly to FocusLock’s extension card. Turn it ON and set Site access to On all sites."}
+            </p>
+          )}
           {actionError && (
             <p className="blocker-error" role="alert">
               {actionError}
