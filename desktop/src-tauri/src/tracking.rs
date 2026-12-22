@@ -627,7 +627,10 @@ impl TrackerRuntime {
             .name("focuslock-activity-tracker".into())
             .spawn(move || {
                 let mut previous_key = None;
-                let mut samples_since_save = 0_u64;
+                let mut last_recorded_at = std::time::Instant::now()
+                    .checked_sub(Duration::from_secs(60))
+                    .unwrap_or_else(std::time::Instant::now);
+                let mut last_saved_at = std::time::Instant::now();
                 let mut consecutive_capture_errors = 0_u32;
                 let mut guard = BrowserGuard::default();
                 let lease_dir = store_path.parent().unwrap_or(Path::new(".")).to_path_buf();
@@ -640,6 +643,10 @@ impl TrackerRuntime {
                         Err(_) => break,
                     };
                     let foreground = capture_foreground(config.capture_browser_domains);
+                    let last_foreground_hwnd = foreground
+                        .as_ref()
+                        .ok()
+                        .and_then(|w| w.as_ref().map(|c| c.window_handle));
                     if let Ok(Some(window)) = &foreground {
                         if crate::browser_guard::is_browser(&window.app_id) {
                             if let Some(path) = &window.executable_path {
@@ -773,8 +780,14 @@ impl TrackerRuntime {
                             if let Ok(mut value) = current.lock() {
                                 *value = Some(observation.clone());
                             }
-                            if let Ok(mut value) = store.lock() {
-                                value.record(&observation, config.sample_interval_ms / 1_000);
+                            let record_threshold = Duration::from_millis(
+                                config.sample_interval_ms.saturating_sub(20),
+                            );
+                            if last_recorded_at.elapsed() >= record_threshold {
+                                last_recorded_at = std::time::Instant::now();
+                                if let Ok(mut value) = store.lock() {
+                                    value.record(&observation, config.sample_interval_ms / 1_000);
+                                }
                             }
                         }
                         Ok(None) => {
@@ -803,9 +816,8 @@ impl TrackerRuntime {
                             }
                         }
                     }
-                    samples_since_save += 1;
-                    if samples_since_save >= (30_000 / config.sample_interval_ms).max(1) {
-                        samples_since_save = 0;
+                    if last_saved_at.elapsed() >= Duration::from_secs(30) {
+                        last_saved_at = std::time::Instant::now();
                         // Persist only when `record` actually changed data, not
                         // on a fixed timer. On failure the dirty flag stays set
                         // so the next tick retries.
@@ -822,7 +834,19 @@ impl TrackerRuntime {
                             }
                         }
                     }
-                    thread::sleep(Duration::from_millis(config.sample_interval_ms));
+                    let wait_ms = if protection_required && guard.has_pending() {
+                        config.sample_interval_ms.min(1_000)
+                    } else {
+                        config.sample_interval_ms
+                    };
+                    wait_for_next_sample(
+                        &running,
+                        wait_ms,
+                        protection_required,
+                        &lease_dir,
+                        &guard,
+                        last_foreground_hwnd,
+                    );
                 }
                 if let Ok(value) = store.lock() {
                     let _ = persist_store(&store_path, &value);
@@ -1431,6 +1455,71 @@ fn browser_protection_match(
     })
 }
 
+const LEASE_POLL_SLICE_MS: u64 = 250;
+
+/// Sleep until the next tracker sample, waking early within 250ms if a
+/// previously healthy browser window loses its extension lease or focus moves
+/// onto a pending unprotected browser window.
+fn wait_for_next_sample(
+    running: &AtomicBool,
+    wait_ms: u64,
+    protection_required: bool,
+    lease_dir: &Path,
+    guard: &BrowserGuard,
+    last_foreground_hwnd: Option<isize>,
+) {
+    if !protection_required {
+        thread::sleep(Duration::from_millis(wait_ms));
+        return;
+    }
+    let healthy = guard.known_healthy_identities();
+    let pending = guard.pending_identities();
+    if healthy.is_empty() && pending.is_empty() {
+        thread::sleep(Duration::from_millis(wait_ms));
+        return;
+    }
+    let deadline = std::time::Instant::now() + Duration::from_millis(wait_ms);
+    loop {
+        if !running.load(Ordering::SeqCst) {
+            return;
+        }
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            return;
+        }
+        let slice = (deadline - now).min(Duration::from_millis(LEASE_POLL_SLICE_MS));
+        thread::sleep(slice);
+        if !running.load(Ordering::SeqCst) {
+            return;
+        }
+        let wall_now = now_ms();
+        if healthy.iter().any(|(hwnd, pid, app_id)| {
+            browser_window_identity(*hwnd).is_some_and(|id| {
+                id.visible
+                    && id.process_id == *pid
+                    && id.app_id.eq_ignore_ascii_case(app_id)
+            }) && !crate::browser_bridge::read_window_health(
+                lease_dir,
+                *hwnd,
+                *pid,
+                app_id,
+                wall_now,
+            )
+        }) {
+            return;
+        }
+        if !pending.is_empty() {
+            if let Some(fg) = crate::windows_capture::foreground_window() {
+                if Some(fg) != last_foreground_hwnd
+                    && pending.iter().any(|(hwnd, _, _)| *hwnd == fg)
+                {
+                    return;
+                }
+            }
+        }
+    }
+}
+
 fn update_browser_repair_guard(
     app: &AppHandle,
     runtime: Option<&BrowserRepairRuntime>,
@@ -1537,6 +1626,7 @@ fn update_browser_repair_guard(
                         grace_remaining_seconds: 0,
                         reason: window.failure_reason.unwrap_or("extension_missing"),
                         closed: true,
+                        was_healthy: guard.was_healthy(window.window_handle),
                     });
                     closed_any = true;
                 }

@@ -19,6 +19,7 @@ impl NoticeVisibility {
         self.visible_for = repair.and_then(|(hwnd, state)| {
             (self.visible_for == Some(hwnd)
                 || state.reason == "browser_unsupported"
+                || state.was_healthy
                 || state.grace_remaining_seconds <= NOTICE_GRACE_THRESHOLD_SECONDS)
                 .then_some(hwnd)
         });
@@ -169,7 +170,17 @@ mod tests {
             grace_remaining_seconds: seconds,
             reason,
             closed: false,
+            was_healthy: false,
         }
+    }
+
+    #[test]
+    fn previously_healthy_window_shows_notice_immediately() {
+        let mut notice = NoticeVisibility::default();
+        let mut lost = state(15, "extension_missing");
+        lost.was_healthy = true;
+        assert!(notice.update(Some((10, &lost))));
+        assert!(!notice.update(None));
     }
 
     #[test]

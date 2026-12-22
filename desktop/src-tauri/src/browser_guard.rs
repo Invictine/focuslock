@@ -8,8 +8,10 @@ use serde::Serialize;
 use std::collections::HashMap;
 
 pub const GRACE_MS: u64 = 60_000;
+pub const DISABLED_GRACE_MS: u64 = 15_000;
 pub const STARTUP_GRACE_MS: u64 = 4_000;
 pub const RECONNECT_BLOCK_GRACE_MS: u64 = 2_000;
+const MAX_HEALTHY_LOSS_SETTINGS_RESETS: u8 = 1;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BrowserWindowSample {
@@ -30,6 +32,8 @@ pub struct BrowserRepairState {
     pub reason: &'static str,
     #[serde(default)]
     pub closed: bool,
+    #[serde(default)]
+    pub was_healthy: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -38,6 +42,8 @@ struct PendingWindow {
     app_id: String,
     browser: String,
     started_at_ms: u64,
+    grace_ms: u64,
+    settings_resets: u8,
     reason: &'static str,
     healthy_since_ms: Option<u64>,
     was_healthy: bool,
@@ -115,6 +121,11 @@ impl BrowserGuard {
                     .is_some_and(|(pid, app_id)| {
                         *pid == window.process_id && app_id.eq_ignore_ascii_case(&window.app_id)
                     });
+                let grace_ms = if was_healthy && !is_unsupported_browser(&window.app_id) {
+                    DISABLED_GRACE_MS
+                } else {
+                    GRACE_MS
+                };
                 self.pending.insert(
                     window.window_handle,
                     PendingWindow {
@@ -122,6 +133,8 @@ impl BrowserGuard {
                         app_id: window.app_id.clone(),
                         browser: window.browser.clone(),
                         started_at_ms: now_ms,
+                        grace_ms,
+                        settings_resets: 0,
                         reason: if is_unsupported_browser(&window.app_id) {
                             "browser_unsupported"
                         } else {
@@ -144,7 +157,7 @@ impl BrowserGuard {
             .iter()
             .filter_map(|(hwnd, pending)| {
                 if pending.healthy_since_ms.is_some()
-                    || now_ms.saturating_sub(pending.started_at_ms) < GRACE_MS
+                    || now_ms.saturating_sub(pending.started_at_ms) < pending.grace_ms
                 {
                     return None;
                 }
@@ -176,6 +189,22 @@ impl BrowserGuard {
             .collect()
     }
 
+    pub fn known_healthy_identities(&self) -> Vec<(isize, u32, String)> {
+        self.known_healthy
+            .iter()
+            .filter(|(hwnd, _)| !self.pending.contains_key(hwnd) || self.is_recovering(**hwnd))
+            .map(|(hwnd, (pid, app_id))| (*hwnd, *pid, app_id.clone()))
+            .collect()
+    }
+
+    pub fn has_pending(&self) -> bool {
+        self.pending.values().any(|pending| pending.healthy_since_ms.is_none())
+    }
+
+    pub fn was_healthy(&self, hwnd: isize) -> bool {
+        self.pending.get(&hwnd).is_some_and(|pending| pending.was_healthy)
+    }
+
     pub fn is_recovering(&self, hwnd: isize) -> bool {
         self.pending.get(&hwnd).is_some_and(|pending| pending.healthy_since_ms.is_some())
     }
@@ -199,11 +228,15 @@ impl BrowserGuard {
         if pending.reason == "browser_unsupported" {
             return Some("browser_unsupported");
         }
-        if pending.reason == "extension_missing" {
+        if pending.reason == "extension_missing" || pending.reason == "permission_all_urls" {
             if pending.was_healthy
                 || now_ms.saturating_sub(pending.started_at_ms) >= STARTUP_GRACE_MS
             {
-                return Some("browser_protection");
+                return Some(if pending.reason == "extension_missing" {
+                    "browser_protection"
+                } else {
+                    "permission_all_urls"
+                });
             }
             return None;
         }
@@ -235,11 +268,13 @@ impl BrowserGuard {
         Some(BrowserRepairState {
             browser: pending.browser.clone(),
             app_id: pending.app_id.clone(),
-            grace_remaining_seconds: GRACE_MS
+            grace_remaining_seconds: pending
+                .grace_ms
                 .saturating_sub(now_ms.saturating_sub(pending.started_at_ms))
                 .div_ceil(1_000),
             reason: pending.reason,
             closed: false,
+            was_healthy: pending.was_healthy,
         })
     }
 
@@ -256,6 +291,10 @@ impl BrowserGuard {
         let app_id = base_app_id(app_id);
         for pending in self.pending.values_mut() {
             if pending.healthy_since_ms.is_none() && base_app_id(&pending.app_id) == app_id {
+                if pending.was_healthy && pending.settings_resets >= MAX_HEALTHY_LOSS_SETTINGS_RESETS {
+                    continue;
+                }
+                pending.settings_resets = pending.settings_resets.saturating_add(1);
                 pending.started_at_ms = now_ms;
             }
         }
@@ -391,7 +430,9 @@ mod tests {
         assert!(guard.update(true, &[healthy.clone()], &known, 30_000).0.is_none());
         assert!(guard.update(true, &[healthy], &known, 90_000).0.is_none());
         let (state, _) = guard.update(true, &[unhealthy], &known, 91_000);
-        assert_eq!(state.unwrap().grace_remaining_seconds, 60);
+        let state = state.unwrap();
+        assert!(state.was_healthy);
+        assert_eq!(state.grace_remaining_seconds, 15);
     }
 
     #[test]
@@ -564,5 +605,41 @@ mod tests {
             guard.should_block_window(20, 200, "firefox.exe", 1_000),
             Some("browser_unsupported")
         );
+    }
+
+    #[test]
+    fn previously_healthy_window_gets_tight_grace_and_immediate_permission_block() {
+        let mut guard = BrowserGuard::default();
+        let healthy = sample(10, 100, "chrome.exe", true);
+        let k = known(&[healthy.clone()]);
+        guard.update(true, &[healthy], &k, 0);
+        assert_eq!(guard.known_healthy_identities(), vec![(10, 100, "chrome.exe".into())]);
+
+        let stripped = BrowserWindowSample {
+            window_handle: 10,
+            process_id: 100,
+            app_id: "chrome.exe".into(),
+            browser: "chrome.exe".into(),
+            healthy: false,
+            failure_reason: Some("permission_all_urls"),
+        };
+        let (state, due) = guard.update(true, &[stripped.clone()], &k, 1_000);
+        let state = state.unwrap();
+        assert!(state.was_healthy);
+        assert_eq!(state.grace_remaining_seconds, 15);
+        assert_eq!(
+            guard.should_block_window(10, 100, "chrome.exe", 1_000),
+            Some("permission_all_urls")
+        );
+        assert!(due.is_empty());
+        assert!(guard.known_healthy_identities().is_empty());
+
+        // First settings reset works; repeated resets cannot stall closing forever.
+        guard.reset_browser("chrome.exe", 5_000);
+        assert!(guard.update(true, &[], &k, 16_000).1.is_empty());
+        guard.reset_browser("chrome.exe", 18_000);
+        let (_, due) = guard.update(true, &[], &k, 20_000);
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].window_handle, 10);
     }
 }

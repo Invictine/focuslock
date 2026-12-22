@@ -55,10 +55,15 @@ native acceptance testing.
   It does not terminate unrelated browser profiles or processes. A browser may
   show its own unsaved-work confirmation; another close attempt gets a new
   60-second repair period rather than leaving the countdown at zero.
-- **Open extension settings** restarts its repair period and opens the affected
-  browser's management page in a dedicated window, even after the previous
-  window has closed. It selects the last-used regular profile (or the last
-  active regular profile when Guest was used) to avoid the profile picker.
+- A previously healthy window that loses its extension or all-websites
+  permission is detected within ~250ms, blocks browsing immediately outside
+  extension settings, shows the repair notice with no 4-second debounce, and
+  gives 15 seconds to reconnect before closing that window (with at most one
+  settings-click reset per incident).
+- **Open extension settings** opens the browser's management page directly to
+  FocusLock's card (`?id=<extension-id>`) in a dedicated window, even after the
+  previous window has closed. It selects the last-used regular profile (or the
+  last active regular profile when Guest was used) to avoid the profile picker.
   Chromium discards internal settings URLs passed on its command line, so the
   launcher navigates its newly created blank window through the address bar.
   It checks window identity and keyboard focus before entering the URL and

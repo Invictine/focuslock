@@ -1,14 +1,15 @@
 //! Locate a browser even after the unhealthy window has closed.
 use std::path::{Path, PathBuf};
 
-pub fn extensions_url(app_id: &str) -> &'static str {
-    match app_id {
+pub fn extensions_url(app_id: &str) -> String {
+    let base = match app_id {
         "msedge.exe" => "edge://extensions/",
         "brave.exe" => "brave://extensions/",
         "vivaldi.exe" => "vivaldi://extensions/",
         "opera.exe" | "opera_gx.exe" => "opera://extensions/",
         _ => "chrome://extensions/",
-    }
+    };
+    format!("{base}?id={}", crate::browser_bridge::EXTENSION_ID)
 }
 
 fn user_data_dir(app_id: &str) -> Option<PathBuf> {
@@ -156,7 +157,7 @@ fn launch_extensions_page_windows(executable: &Path, app_id: &str) -> Result<(),
         || !process_matches_executable(target_pid, executable) {
         return Err("Browser focus changed before the extension settings page could be opened".into());
     }
-    send_navigation_input(extensions_url(app_id))?;
+    send_navigation_input(&extensions_url(app_id))?;
     Ok(())
 }
 
@@ -284,9 +285,10 @@ mod tests {
     }
     #[test]
     fn uses_each_browsers_extensions_page() {
-        assert_eq!(extensions_url("chrome.exe"), "chrome://extensions/");
-        assert_eq!(extensions_url("msedge.exe"), "edge://extensions/");
-        assert_eq!(extensions_url("brave.exe"), "brave://extensions/");
+        let id = crate::browser_bridge::EXTENSION_ID;
+        assert_eq!(extensions_url("chrome.exe"), format!("chrome://extensions/?id={id}"));
+        assert_eq!(extensions_url("msedge.exe"), format!("edge://extensions/?id={id}"));
+        assert_eq!(extensions_url("brave.exe"), format!("brave://extensions/?id={id}"));
     }
 
     #[test]
