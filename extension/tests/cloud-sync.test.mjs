@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
 import { createLivePolicyController } from '../src/live-policy.js';
+import { findActiveClientSession, reloadClerkSession } from '../src/clerk-auth.js';
 
 const source = (await fs.readFile(new URL('../src/cloud-sync.js', import.meta.url), 'utf8'))
   .replace(/^import .*?;\r?\n/gm, '')
@@ -66,6 +67,8 @@ const context = {
   ConvexClient: FakeConvexClient,
   makeFunctionReference: (name) => name,
   createLivePolicyController,
+  findActiveClientSession,
+  reloadClerkSession,
   chrome: {
     runtime: { getManifest: () => ({ version: '1.0.0' }) },
     storage: { local: {

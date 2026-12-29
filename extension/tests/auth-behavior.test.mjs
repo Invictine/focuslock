@@ -38,10 +38,18 @@ async function loadAuth({ browserSignInUrl = 'https://focuslock.example/sign-in'
   let session = null;
   let backgroundSignedIn = false;
   let reloadCount = 0;
+  let setActiveCalls = [];
   const clerk = {
     get user() { return user; },
     get session() { return session; },
-    client: { reload: async () => { reloadCount += 1; } },
+    client: { sessions: [], lastActiveSessionId: null, reload: async () => { reloadCount += 1; } },
+    setActive: async ({ session: target }) => {
+      setActiveCalls.push(target?.id);
+      if (target?.status === 'active') {
+        session = target;
+        user = target.user || { primaryEmailAddress: { emailAddress: 'person@example.com' } };
+      }
+    },
     addListener: (listener) => listeners.push(listener),
     signOut: async () => { user = null; session = null; },
   };
@@ -81,14 +89,16 @@ async function loadAuth({ browserSignInUrl = 'https://focuslock.example/sign-in'
     },
   };
   context.createClerkClient = (options) => { clerk.clientOptions = options; return clerk; };
+  const clerkAuthSource = (await fs.readFile(new URL('../src/clerk-auth.js', import.meta.url), 'utf8')).replace(/^export\s+/gm, '');
   let source = await fs.readFile(sourcePath, 'utf8');
   source = source.replace("import { createClerkClient } from '@clerk/chrome-extension/client';", '');
-  source = `const createClerkClient = globalThis.createClerkClient;\n${source}`;
+  source = source.replace("import { reloadClerkSession } from '../src/clerk-auth.js';", '');
+  source = `const createClerkClient = globalThis.createClerkClient;\n${clerkAuthSource}\n${source}`;
   vm.runInNewContext(source, context, { filename: sourcePath.pathname });
   await new Promise((resolve) => setImmediate(resolve));
   const flush = async () => { await new Promise((resolve) => setImmediate(resolve)); };
   return {
-    elements, clerk, storage, tabsCalls, messages,
+    elements, clerk, storage, tabsCalls, messages, setActiveCalls,
     setCreateTab: (fn) => { createTab = fn; },
     setSignedIn: (value) => { user = value ? { primaryEmailAddress: { emailAddress: 'person@example.com' } } : null; session = value ? { id: 'session_1' } : null; },
     setBackgroundSignedIn: (value) => { backgroundSignedIn = value; },
@@ -195,4 +205,21 @@ test('expired browser handoff stops polling and explains that sign-in did not re
   assert.equal(app.tabsCalls.some((call) => call.type === 'remove'), false);
   assert.equal(app.elements.accountSignIn.disabled, false);
   assert.match(app.elements.accountError.textContent, /has not reached FocusLock/);
+});
+
+test('activates client session after reload when Clerk leaves clerk.session null', async () => {
+  const app = await loadAuth();
+  await app.elements.accountSignIn.click();
+  await app.flush();
+  app.clerk.client.lastActiveSessionId = 'session_oauth';
+  app.clerk.client.sessions = [{
+    id: 'session_oauth',
+    status: 'active',
+    user: { primaryEmailAddress: { emailAddress: 'oauth@example.com' } },
+  }];
+  app.setBackgroundSignedIn(true);
+  await app.runTimers();
+  assert.deepEqual(app.setActiveCalls, ['session_oauth']);
+  assert.equal(app.storage.has('focuslock.browserAuthPending'), false);
+  assert.match(app.elements.accountTitle.textContent, /Connected as oauth@example.com/);
 });

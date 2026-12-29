@@ -1,4 +1,5 @@
 import { createClerkClient } from '@clerk/chrome-extension/client';
+import { reloadClerkSession } from '../src/clerk-auth.js';
 
 const publishableKey = process.env.CLERK_PUBLISHABLE_KEY;
 const syncHost = process.env.CLERK_SYNC_HOST;
@@ -129,7 +130,7 @@ async function checkBrowserSignIn() {
   }
   checkingAuth = true;
   try {
-    await clerk.client.reload();
+    await reloadClerkSession(clerk);
     if (!clerk.session || !clerk.user) return;
     const background = await chrome.runtime.sendMessage({ type: 'cloudAuthRefresh' });
     if (!background?.signedIn) throw new Error(background?.error || 'The background tracker has not connected yet');

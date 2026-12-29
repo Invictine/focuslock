@@ -2,6 +2,7 @@ import { createClerkClient } from '@clerk/chrome-extension/client';
 import { ConvexClient } from 'convex/browser';
 import { makeFunctionReference } from 'convex/server';
 import { createLivePolicyController } from './live-policy.js';
+import { findActiveClientSession, reloadClerkSession } from './clerk-auth.js';
 
 const publishableKey = process.env.CLERK_PUBLISHABLE_KEY;
 const syncHost = process.env.CLERK_SYNC_HOST;
@@ -108,10 +109,22 @@ function livePolicyStatus() {
 }
 
 function cloudClient() {
-  if (!clerkPromise) clerkPromise = Promise.resolve(createClerkClient({ publishableKey, syncHost, background: true })).catch((error) => {
-    clerkPromise = null;
-    throw error;
-  });
+  if (!clerkPromise) {
+    clerkPromise = Promise.resolve(createClerkClient({ publishableKey, syncHost, background: true }))
+      .then(async (clerk) => {
+        if (!clerk.session || !clerk.user) {
+          const active = findActiveClientSession(clerk);
+          if (active && typeof clerk.setActive === 'function') {
+            await clerk.setActive({ session: active });
+          }
+        }
+        return clerk;
+      })
+      .catch((error) => {
+        clerkPromise = null;
+        throw error;
+      });
+  }
   return clerkPromise;
 }
 
@@ -128,7 +141,7 @@ function hasSession(clerk) {
 
 async function refreshAuth() {
   const clerk = await cloudClient();
-  await clerk.client.reload();
+  await reloadClerkSession(clerk);
   if (livePolicy) await livePolicy.ensure(livePolicyArgs);
   const signedIn = hasSession(clerk);
   return {

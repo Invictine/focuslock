@@ -22,5 +22,6 @@ assert.doesNotMatch(html, /data-tab="(?:stats|blocks|strict)"/, 'There is no ext
 assert.ok(JSON.parse(manifest).permissions.includes('cookies'), 'Sync Host requires cookie access');
 assert.match(build, /process\.env\.CLERK_SYNC_HOST/);
 assert.match(build, /process\.env\.CLERK_SIGN_IN_URL/);
+assert.match(build, /preserve-clerk-dev-jwt/);
 
 console.log('auth UI and browser handoff tests passed');

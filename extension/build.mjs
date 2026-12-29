@@ -83,6 +83,39 @@ const clerkUiStubPlugin = {
   },
 };
 
+function makePreserveClerkDevJwtPlugin() {
+  return {
+    name: 'preserve-clerk-dev-jwt',
+    setup(build) {
+      // @clerk/chrome-extension's devHandler removes the stored __clerk_client_jwt
+      // whenever any response lacks a Clerk-Db-Jwt header (e.g., 429/5xx/proxy error),
+      // wiping the dev session across worker wakes. Only clear on an explicit empty header.
+      const devHandlerPattern = /async function devHandler2\(response, jwtHandler\) \{\s*const header = response == null \? void 0 : response\.headers\.get\(AUTH_HEADER\.DEVELOPMENT\);\s*if \(header\) \{\s*await jwtHandler\.set\(header\);\s*\} else \{\s*await jwtHandler\.remove\(\);\s*\}\s*\}/;
+      let patched = false;
+      build.onLoad({ filter: /[\\/]@clerk[\\/]chrome-extension[\\/]dist[\\/]esm[\\/]chunk-[^\\/]+\.js$/ }, async (args) => {
+        const contents = await readFile(args.path, 'utf8');
+        if (!contents.includes('async function devHandler2(')) return null;
+        if (!devHandlerPattern.test(contents)) {
+          throw new Error(`Expected Clerk devHandler2 pattern changed in ${args.path}; review preserveClerkDevJwtPlugin.`);
+        }
+        patched = true;
+        return {
+          contents: contents.replace(
+            devHandlerPattern,
+            `async function devHandler2(response, jwtHandler) {\n  const header = response == null ? void 0 : response.headers.get(AUTH_HEADER.DEVELOPMENT);\n  if (header) {\n    await jwtHandler.set(header);\n  } else if (header === "") {\n    await jwtHandler.remove();\n  }\n}`,
+          ),
+          loader: 'js',
+        };
+      });
+      build.onEnd((result) => {
+        if (!result.errors.length && !patched) {
+          throw new Error('preserveClerkDevJwtPlugin did not match @clerk/chrome-extension devHandler2.');
+        }
+      });
+    },
+  };
+}
+
 const common = {
   bundle: true,
   minify: true,
@@ -100,8 +133,8 @@ const common = {
 
 const bundles = await Promise.all([
   build({ ...common, entryPoints: [path.join(root, 'popup', 'popup.js')], outfile: path.join(root, 'dist', 'popup.js'), format: 'iife' }),
-  build({ ...common, entryPoints: [path.join(root, 'options', 'options-auth.js')], outfile: path.join(root, 'dist', 'options-auth.js'), format: 'iife' }),
-  build({ ...common, entryPoints: [path.join(root, 'src', 'cloud-sync.js')], outfile: path.join(root, 'dist', 'cloud-sync.js'), format: 'iife' }),
+  build({ ...common, plugins: [clerkUiStubPlugin, makePreserveClerkDevJwtPlugin()], entryPoints: [path.join(root, 'options', 'options-auth.js')], outfile: path.join(root, 'dist', 'options-auth.js'), format: 'iife' }),
+  build({ ...common, plugins: [clerkUiStubPlugin, makePreserveClerkDevJwtPlugin()], entryPoints: [path.join(root, 'src', 'cloud-sync.js')], outfile: path.join(root, 'dist', 'cloud-sync.js'), format: 'iife' }),
 ]);
 
 // Copy only runtime assets. Never distribute .env, private keys, tests, or dependencies.
